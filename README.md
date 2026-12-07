@@ -1,4 +1,4 @@
-# NIOPowerSwapAssist
+# 可能已经引起蔚来官方关注的 NIOPowerSwapAssist
 
 一个**社区版**的蔚来全生态客户端 + 多租户 Rust 后端项目，覆盖 **iOS App / 灵动岛与实时活动 / 桌面与锁屏小组件 / 控制中心与 Siri 捷径 / Apple Watch 独立端 / Apple TV 客厅展厅 / MCP Agent 服务**。
 
@@ -8,7 +8,7 @@
 
 首先，`蔚来 App` 的审美和交互逻辑烂透了！*It Sucks!* 有以下罪状：
 
-1. 打开 App 那个 logo 非得转一圈，开个 App 要 5s 以上
+1. 打开 App 那个 logo 非得转一圈，开个 App 要 5s 以上 (哟, 蔚来是看到了吗, 给修了, Amazing!)
 2. iOS 版本 App 有些页面能右滑返回，而有些不能
 3. 我真的用不到首页的社群社区这些功能
 4. 这套 VI 已经用了 5 年了，远跟不上时代了
