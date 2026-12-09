@@ -20,7 +20,7 @@ use crate::{
     poller::{Poller, StationTarget},
     provider::{NioStationProvider, ProviderError, decrypt_payload_with},
     store::{Store, StoreError},
-    vehicle::sign_url_with_salt,
+    vehicle::sign_url_for_brand,
 };
 
 const SWAP_ORDER_TYPE: &str = "pe_shaman_change";
@@ -246,12 +246,7 @@ impl ServiceOrderProvider {
             .append_pair("lang", &config.language)
             .append_pair("region", &config.region);
         let bearer_token = config.current_bearer_token();
-        let url = sign_url_with_salt(
-            url,
-            &bearer_token,
-            Utc::now().timestamp(),
-            &config.brand.signing_salt,
-        );
+        let url = sign_url_for_brand(url, &bearer_token, Utc::now().timestamp(), &config.brand);
         let response = client
             .get(url)
             .bearer_auth(&bearer_token)

@@ -22,7 +22,6 @@ use std::{
 };
 
 use chrono::Utc;
-use md5::{Digest as _, Md5};
 use reqwest::{Client, StatusCode, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -30,7 +29,9 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::{
-    brand::BrandProfile, config::VehicleConfig, provider::decrypt_payload_with,
+    brand::{BrandProfile, SignHashType},
+    config::VehicleConfig,
+    provider::decrypt_payload_with,
     route_estimate::valid_coordinate,
 };
 
@@ -616,6 +617,7 @@ impl NioSendRouteClient {
             &query,
             &bearer_token,
             &self.profile.brand.signing_salt,
+            self.profile.brand.sign_hash_type,
         )?;
         let response = self
             .http
@@ -733,6 +735,7 @@ impl NioSendRouteClient {
             &body,
             &bearer_token,
             &self.profile.brand.signing_salt,
+            self.profile.brand.sign_hash_type,
         )?;
         let response = self
             .http
@@ -774,6 +777,7 @@ impl NioSendRouteClient {
             &body,
             &bearer_token,
             &self.profile.brand.signing_salt,
+            self.profile.brand.sign_hash_type,
         )?;
         let response = self
             .http
@@ -1655,8 +1659,17 @@ fn signed_get_url(
     query: &[(String, String)],
     bearer_token: &str,
     signing_salt: &str,
+    hash_type: SignHashType,
 ) -> Result<Url, SendRouteError> {
-    let mut canonical = query
+    let mut effective_query = query.to_vec();
+    if let Some((key, value)) = hash_type.query_param()
+        && !effective_query
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(key))
+    {
+        effective_query.push((key.to_owned(), value.to_owned()));
+    }
+    let mut canonical = effective_query
         .iter()
         .map(|(name, value)| format!("{name}={value}"))
         .collect::<Vec<_>>();
@@ -1665,11 +1678,11 @@ fn signed_get_url(
         "GET{path}?{}{signing_salt}Bearer {bearer_token}",
         canonical.join("&")
     );
-    let signature = format!("{:x}", Md5::digest(material.as_bytes()));
+    let signature = hash_type.digest_hex(&material);
     let mut url = Url::parse(origin).map_err(|_| SendRouteError::InvalidUrl)?;
     url.set_path(path);
     url.query_pairs_mut()
-        .extend_pairs(query.iter().map(|(name, value)| (name, value)))
+        .extend_pairs(effective_query.iter().map(|(name, value)| (name, value)))
         .append_pair("sign", &signature);
     Ok(url)
 }
@@ -1681,8 +1694,17 @@ fn signed_post_url(
     body: &str,
     bearer_token: &str,
     signing_salt: &str,
+    hash_type: SignHashType,
 ) -> Result<Url, SendRouteError> {
-    let mut canonical = query
+    let mut effective_query = query.to_vec();
+    if let Some((key, value)) = hash_type.query_param()
+        && !effective_query
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(key))
+    {
+        effective_query.push((key.to_owned(), value.to_owned()));
+    }
+    let mut canonical = effective_query
         .iter()
         .map(|(name, value)| {
             let mut serializer = url::form_urlencoded::Serializer::new(String::new());
@@ -1695,11 +1717,11 @@ fn signed_post_url(
         "POST{path}?{}{signing_salt}Bearer {bearer_token}",
         canonical.join("&")
     );
-    let signature = format!("{:x}", Md5::digest(material.as_bytes()));
+    let signature = hash_type.digest_hex(&material);
     let mut url = Url::parse(origin).map_err(|_| SendRouteError::InvalidUrl)?;
     url.set_path(path);
     url.query_pairs_mut()
-        .extend_pairs(query.iter().map(|(name, value)| (name, value)))
+        .extend_pairs(effective_query.iter().map(|(name, value)| (name, value)))
         .append_pair("sign", &signature);
     Ok(url)
 }
@@ -2232,6 +2254,7 @@ mod tests {
             &get_query,
             "tok",
             &profile.brand.signing_salt,
+            profile.brand.sign_hash_type,
         )
         .unwrap();
         let get_pairs: HashMap<_, _> = get_url.query_pairs().into_owned().collect();
@@ -2250,6 +2273,7 @@ mod tests {
             "{}",
             "tok",
             &profile.brand.signing_salt,
+            profile.brand.sign_hash_type,
         )
         .unwrap();
         let post_pairs: HashMap<_, _> = post_url.query_pairs().into_owned().collect();

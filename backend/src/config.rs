@@ -343,7 +343,8 @@ impl Config {
                 app_id: resolved_app_id.clone().expect("resolved app_id"),
                 region: non_empty("NIO_REGION").unwrap_or_else(|| "cn".to_owned()),
                 lang: non_empty("NIO_LANGUAGE").unwrap_or_else(|| "zh-CN".to_owned()),
-                app_ver: non_empty("NIO_APP_VERSION").unwrap_or_else(|| "6.9.0".to_owned()),
+                app_ver: non_empty("NIO_APP_VERSION")
+                    .unwrap_or_else(|| brand.default_app_version().to_owned()),
                 device_id: device_id.to_ascii_lowercase(),
                 brand: brand.clone(),
             });
@@ -376,7 +377,7 @@ impl Config {
                         device_id,
                         app_id: resolved_app_id.clone().expect("resolved app_id"),
                         app_version: non_empty("NIO_APP_VERSION")
-                            .unwrap_or_else(|| "6.9.0".to_owned()),
+                            .unwrap_or_else(|| brand.default_app_version().to_owned()),
                         region: non_empty("NIO_REGION").unwrap_or_else(|| "cn".to_owned()),
                         language: non_empty("NIO_LANGUAGE").unwrap_or_else(|| "zh-CN".to_owned()),
                         vin_code: non_empty("NIO_VEHICLE_VIN"),
@@ -395,7 +396,7 @@ impl Config {
                         device_id,
                         app_id: resolved_app_id.expect("resolved app_id"),
                         app_version: non_empty("NIO_APP_VERSION")
-                            .unwrap_or_else(|| "6.9.0".to_owned()),
+                            .unwrap_or_else(|| brand.default_app_version().to_owned()),
                         region: non_empty("NIO_REGION").unwrap_or_else(|| "cn".to_owned()),
                         language: non_empty("NIO_LANGUAGE").unwrap_or_else(|| "zh-CN".to_owned()),
                         vin_code: non_empty("NIO_VEHICLE_VIN"),
@@ -809,7 +810,8 @@ mod tests {
         overrides.insert("NIO_DEVICE_ID".to_owned(), device_id.to_owned());
         let config = Config::from_overrides(&overrides, false).unwrap();
         assert_eq!(config.brand.brand, crate::brand::Brand::Nio);
-        assert_eq!(config.login_profile.unwrap().app_id, "10002");
+        assert_eq!(config.login_profile.as_ref().unwrap().app_id, "10002");
+        assert_eq!(config.login_profile.unwrap().app_ver, "6.9.0");
     }
 
     #[test]
@@ -847,8 +849,10 @@ mod tests {
         assert_eq!(config.brand.brand, crate::brand::Brand::Onvo);
         assert_eq!(config.brand.app_origin, "https://app-alps.nio.com");
         assert_eq!(config.brand.status_origin, "https://icar.onvo.cn");
+        assert_eq!(config.login_profile.unwrap().app_ver, "2.10.0");
         let vehicle = config.vehicle.unwrap();
         assert_eq!(vehicle.app_id, "20001");
+        assert_eq!(vehicle.app_version, "2.10.0");
         assert_eq!(vehicle.brand.signing_salt, "onvo-salt");
     }
 }

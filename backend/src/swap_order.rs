@@ -12,7 +12,6 @@
 use std::{env, sync::Arc, time::Duration};
 
 use chrono::Utc;
-use md5::{Digest as _, Md5};
 use reqwest::{Client, StatusCode, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -346,12 +345,17 @@ fn signed_url(
     brand: &BrandProfile,
     path: &str,
     method: &str,
-    query: Vec<(String, String)>,
+    mut query: Vec<(String, String)>,
     form: &[(String, String)],
     bearer_token: &str,
 ) -> Result<Url, SwapOrderError> {
     if !path.starts_with('/') || path.contains('?') || path.contains('#') {
         return Err(SwapOrderError::InvalidUrl);
+    }
+    if let Some((key, value)) = brand.sign_hash_type.query_param()
+        && !query.iter().any(|(name, _)| name.eq_ignore_ascii_case(key))
+    {
+        query.push((key.to_owned(), value.to_owned()));
     }
     let encoded_query = query
         .iter()
@@ -375,7 +379,7 @@ fn signed_url(
         brand.signing_salt,
         bearer_token
     );
-    let signature = format!("{:x}", Md5::digest(material.as_bytes()));
+    let signature = brand.sign_hash_type.digest_hex(&material);
     let mut url = Url::parse(&brand.app_origin).map_err(|_| SwapOrderError::InvalidUrl)?;
     url.set_path(path);
     url.query_pairs_mut()

@@ -5,6 +5,8 @@
 //! ONVO (`NIO_BRAND=onvo`) or custom overrides can be supplied via environment
 //! or per-tenant encrypted config.
 
+use md5::{Digest as _, Md5};
+use sha2::Sha256;
 use url::Url;
 
 use crate::config::ConfigError;
@@ -68,18 +70,34 @@ impl Brand {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum LoginHashType {
+pub enum SignHashType {
     #[default]
     Md5,
     Sha256,
 }
 
-impl LoginHashType {
+pub type LoginHashType = SignHashType;
+
+impl SignHashType {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "md5" => Some(Self::Md5),
             "sha256" => Some(Self::Sha256),
             _ => None,
+        }
+    }
+
+    pub fn query_param(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Md5 => None,
+            Self::Sha256 => Some(("hash_type", "sha256")),
+        }
+    }
+
+    pub fn digest_hex(self, material: &str) -> String {
+        match self {
+            Self::Md5 => format!("{:x}", Md5::digest(material.as_bytes())),
+            Self::Sha256 => format!("{:x}", Sha256::digest(material.as_bytes())),
         }
     }
 }
@@ -92,7 +110,8 @@ pub struct BrandProfile {
     pub switch_cars_origin: Option<String>,
     pub gateway_origin: String,
     pub signing_salt: String,
-    pub login_hash_type: LoginHashType,
+    pub sign_hash_type: SignHashType,
+    pub login_hash_type: SignHashType,
     pub mobile_aes_key: [u8; 32],
     pub mobile_aes_iv: [u8; 16],
     pub response_aes_key: [u8; 16],
@@ -128,7 +147,8 @@ impl BrandProfile {
             switch_cars_origin: None,
             gateway_origin: NIO_GATEWAY_ORIGIN.to_owned(),
             signing_salt: NIO_SIGNING_SALT.to_owned(),
-            login_hash_type: LoginHashType::Md5,
+            sign_hash_type: SignHashType::Md5,
+            login_hash_type: SignHashType::Md5,
             mobile_aes_key: NIO_MOBILE_AES_KEY,
             mobile_aes_iv: NIO_MOBILE_AES_IV,
             response_aes_key: NIO_RESPONSE_AES_KEY,
@@ -158,7 +178,8 @@ impl BrandProfile {
             switch_cars_origin: None,
             gateway_origin: NIO_GATEWAY_ORIGIN.to_owned(),
             signing_salt: signing_salt.into(),
-            login_hash_type: LoginHashType::Sha256,
+            sign_hash_type: SignHashType::Sha256,
+            login_hash_type: SignHashType::Sha256,
             mobile_aes_key: NIO_MOBILE_AES_KEY,
             mobile_aes_iv: NIO_MOBILE_AES_IV,
             response_aes_key: NIO_RESPONSE_AES_KEY,
@@ -226,9 +247,17 @@ impl BrandProfile {
         if let Some(raw) = non_empty("NIO_GATEWAY_ORIGIN") {
             profile.gateway_origin = parse_https_origin("NIO_GATEWAY_ORIGIN", &raw)?;
         }
+        if let Some(raw) = non_empty("NIO_SIGN_HASH_TYPE") {
+            let parsed = SignHashType::parse(&raw).ok_or_else(|| ConfigError::Invalid {
+                name: "NIO_SIGN_HASH_TYPE",
+                message: "use md5 or sha256".to_owned(),
+            })?;
+            profile.sign_hash_type = parsed;
+            profile.login_hash_type = parsed;
+        }
         if let Some(raw) = non_empty("NIO_LOGIN_HASH_TYPE") {
             profile.login_hash_type =
-                LoginHashType::parse(&raw).ok_or_else(|| ConfigError::Invalid {
+                SignHashType::parse(&raw).ok_or_else(|| ConfigError::Invalid {
                     name: "NIO_LOGIN_HASH_TYPE",
                     message: "use md5 or sha256".to_owned(),
                 })?;
@@ -329,6 +358,13 @@ impl BrandProfile {
         match self.brand {
             Brand::Nio => Some("10002"),
             Brand::Onvo => None,
+        }
+    }
+
+    pub fn default_app_version(&self) -> &'static str {
+        match self.brand {
+            Brand::Nio => "6.9.0",
+            Brand::Onvo => "2.10.0",
         }
     }
 
@@ -576,8 +612,10 @@ mod tests {
             "https://gateway-front-external.nio.com"
         );
         assert_eq!(profile.signing_salt, "2bc9b00fdcf8f7ded6d77afdd7077e79");
-        assert_eq!(profile.login_hash_type, LoginHashType::Md5);
+        assert_eq!(profile.sign_hash_type, SignHashType::Md5);
+        assert_eq!(profile.login_hash_type, SignHashType::Md5);
         assert_eq!(profile.default_app_id(), Some("10002"));
+        assert_eq!(profile.default_app_version(), "6.9.0");
         assert_eq!(profile.app_host().as_deref(), Some("app.nio.com"));
         assert_eq!(
             profile.switch_cars_url(),
@@ -609,9 +647,11 @@ mod tests {
         assert_eq!(onvo.brand, Brand::Onvo);
         assert_eq!(onvo.app_origin, "https://app-alps.nio.com");
         assert_eq!(onvo.status_origin, "https://icar.onvo.cn");
-        assert_eq!(onvo.login_hash_type, LoginHashType::Sha256);
+        assert_eq!(onvo.sign_hash_type, SignHashType::Sha256);
+        assert_eq!(onvo.login_hash_type, SignHashType::Sha256);
         assert_eq!(onvo.app_host().as_deref(), Some("app-alps.nio.com"));
         assert_eq!(onvo.default_app_id(), None);
+        assert_eq!(onvo.default_app_version(), "2.10.0");
         assert_eq!(
             onvo.switch_cars_url(),
             "https://icar.onvo.cn/api/1/poseidon/switch/cars"
@@ -634,14 +674,35 @@ mod tests {
             ("NIO_BRAND", "onvo"),
             ("NIO_SIGNING_SALT", "onvo-test-salt"),
             ("NIO_SWITCH_CARS_ORIGIN", "https://app-alps.nio.com"),
-            ("NIO_LOGIN_HASH_TYPE", "md5"),
+            ("NIO_SIGN_HASH_TYPE", "md5"),
         ]))
         .unwrap();
-        assert_eq!(custom.login_hash_type, LoginHashType::Md5);
+        assert_eq!(custom.sign_hash_type, SignHashType::Md5);
+        assert_eq!(custom.login_hash_type, SignHashType::Md5);
         assert_eq!(
             custom.switch_cars_url(),
             "https://app-alps.nio.com/api/1/poseidon/switch/cars"
         );
+
+        let override_login = BrandProfile::from_lookup(&lookup_from(&[
+            ("NIO_BRAND", "onvo"),
+            ("NIO_SIGNING_SALT", "onvo-test-salt"),
+            ("NIO_SIGN_HASH_TYPE", "md5"),
+            ("NIO_LOGIN_HASH_TYPE", "sha256"),
+        ]))
+        .unwrap();
+        assert_eq!(override_login.sign_hash_type, SignHashType::Md5);
+        assert_eq!(override_login.login_hash_type, SignHashType::Sha256);
+
+        let invalid_sign_hash =
+            BrandProfile::from_lookup(&lookup_from(&[("NIO_SIGN_HASH_TYPE", "sha1")]));
+        assert!(matches!(
+            invalid_sign_hash,
+            Err(ConfigError::Invalid {
+                name: "NIO_SIGN_HASH_TYPE",
+                ..
+            })
+        ));
 
         let invalid_hash =
             BrandProfile::from_lookup(&lookup_from(&[("NIO_LOGIN_HASH_TYPE", "sha1")]));

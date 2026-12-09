@@ -3,7 +3,6 @@
 use std::{sync::Arc, time::Duration};
 
 use chrono::Utc;
-use md5::{Digest as _, Md5};
 use reqwest::{Client, StatusCode, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -174,9 +173,14 @@ pub(crate) fn normalize_search_name(value: &str) -> Result<String, StationSearch
 
 fn signed_url(
     brand: &BrandProfile,
-    query: Vec<(String, String)>,
+    mut query: Vec<(String, String)>,
     bearer_token: &str,
 ) -> Result<Url, StationSearchError> {
+    if let Some((key, value)) = brand.sign_hash_type.query_param()
+        && !query.iter().any(|(name, _)| name.eq_ignore_ascii_case(key))
+    {
+        query.push((key.to_owned(), value.to_owned()));
+    }
     let mut canonical = query.clone();
     canonical.sort();
     let canonical = canonical
@@ -190,7 +194,7 @@ fn signed_url(
         "GET{}?{canonical}{}Bearer {bearer_token}",
         brand.station_search_path, brand.signing_salt
     );
-    let signature = format!("{:x}", Md5::digest(material.as_bytes()));
+    let signature = brand.sign_hash_type.digest_hex(&material);
     let mut url = Url::parse(&brand.app_origin).map_err(|_| StationSearchError::InvalidUrl)?;
     url.set_path(&brand.station_search_path);
     url.query_pairs_mut()

@@ -7,7 +7,6 @@ use aes::Aes256;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use cbc::cipher::{BlockEncryptMut, KeyIvInit, block_padding::Pkcs7};
 use chrono::Utc;
-use md5::{Digest, Md5};
 use rand::{Rng, distributions::Uniform};
 use reqwest::{
     Client,
@@ -15,7 +14,6 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::Sha256;
 use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
@@ -284,10 +282,7 @@ fn signed_url_with(
     canonical.extend(form.iter().map(|(k, v)| format!("{k}={v}")));
     canonical.sort();
     let material = format!("POST{path}?{}{}", canonical.join("&"), salt);
-    let sign = match hash_type {
-        LoginHashType::Md5 => format!("{:x}", Md5::digest(material.as_bytes())),
-        LoginHashType::Sha256 => format!("{:x}", Sha256::digest(material.as_bytes())),
-    };
+    let sign = hash_type.digest_hex(&material);
     let mut url =
         Url::parse(&format!("{origin}{path}")).map_err(|_| LoginError::InvalidResponse)?;
     url.query_pairs_mut()

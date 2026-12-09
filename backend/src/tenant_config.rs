@@ -28,6 +28,7 @@ fn allowed_extra(name: &str) -> bool {
             | "NIO_SWITCH_CARS_ORIGIN"
             | "NIO_GATEWAY_ORIGIN"
             | "NIO_SIGNING_SALT"
+            | "NIO_SIGN_HASH_TYPE"
             | "NIO_LOGIN_HASH_TYPE"
             | "NIO_MOBILE_AES_KEY"
             | "NIO_MOBILE_AES_IV"
@@ -462,6 +463,7 @@ mod tests {
              NIO_BRAND=onvo\n\
              NIO_SIGNING_SALT=onvo-salt\n\
              NIO_SWITCH_CARS_ORIGIN=https://icar.onvo.cn\n\
+             NIO_SIGN_HASH_TYPE=sha256\n\
              NIO_LOGIN_HASH_TYPE=sha256\n",
             "a".repeat(32),
             "b".repeat(32),
@@ -472,6 +474,10 @@ mod tests {
         assert_eq!(
             overrides.get("NIO_SIGNING_SALT").map(String::as_str),
             Some("onvo-salt")
+        );
+        assert_eq!(
+            overrides.get("NIO_SIGN_HASH_TYPE").map(String::as_str),
+            Some("sha256")
         );
         assert_eq!(
             overrides.get("NIO_LOGIN_HASH_TYPE").map(String::as_str),

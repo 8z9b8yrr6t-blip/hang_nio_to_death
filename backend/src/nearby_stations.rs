@@ -5,7 +5,6 @@
 use std::{collections::BTreeMap, env, sync::Arc, time::Duration};
 
 use chrono::{DateTime, Utc};
-use md5::{Digest as _, Md5};
 use reqwest::{Client, StatusCode, redirect::Policy};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -196,7 +195,15 @@ fn signed_url(
     body: &str,
     bearer_token: &str,
 ) -> Result<Url, NearbyError> {
-    let mut canonical = query
+    let mut effective_query = query.to_vec();
+    if let Some((key, value)) = brand.sign_hash_type.query_param()
+        && !effective_query
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(key))
+    {
+        effective_query.push((key.to_owned(), value.to_owned()));
+    }
+    let mut canonical = effective_query
         .iter()
         .map(|(name, value)| {
             let mut serializer = url::form_urlencoded::Serializer::new(String::new());
@@ -211,11 +218,11 @@ fn signed_url(
         canonical.join("&"),
         brand.signing_salt
     );
-    let signature = format!("{:x}", Md5::digest(material.as_bytes()));
+    let signature = brand.sign_hash_type.digest_hex(&material);
     let mut url = Url::parse(&brand.app_origin).map_err(|_| NearbyError::InvalidUrl)?;
     url.set_path(&brand.nearby_around_path);
     url.query_pairs_mut()
-        .extend_pairs(query.iter().map(|(name, value)| (name, value)))
+        .extend_pairs(effective_query.iter().map(|(name, value)| (name, value)))
         .append_pair("sign", &signature);
     Ok(url)
 }

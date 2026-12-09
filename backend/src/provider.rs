@@ -4,7 +4,6 @@ use aes::Aes128;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use cbc::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
 use chrono::{DateTime, NaiveDate, Utc};
-use md5::{Digest, Md5};
 use reqwest::{
     Client,
     header::{HeaderMap, HeaderName, HeaderValue},
@@ -452,6 +451,14 @@ fn signed_url_if_supported_for_brand(
         .collect();
     let next_index = pairs.len();
     pairs.push((next_index, "timestamp".to_owned(), timestamp.to_string()));
+    if let Some((key, value)) = brand.sign_hash_type.query_param()
+        && !pairs
+            .iter()
+            .any(|(_, name, _)| name.eq_ignore_ascii_case(key))
+    {
+        let next_index = pairs.len();
+        pairs.push((next_index, key.to_owned(), value.to_owned()));
+    }
 
     let mut canonical_pairs = pairs.clone();
     canonical_pairs.sort_by(|left, right| {
@@ -472,7 +479,7 @@ fn signed_url_if_supported_for_brand(
         brand.signing_salt,
         normalized_authorization
     );
-    let sign = format!("{:x}", Md5::digest(sign_text.as_bytes()));
+    let sign = brand.sign_hash_type.digest_hex(&sign_text);
 
     url.query_pairs_mut()
         .clear()
@@ -784,6 +791,9 @@ mod tests {
         )
         .unwrap();
         assert!(url.query_pairs().any(|(k, _)| k == "sign"));
+        let pairs: HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(pairs.get("hash_type").map(String::as_str), Some("sha256"));
+        assert_eq!(pairs.get("sign").map(String::len), Some(64));
 
         let decoded = decode_envelope(
             EncryptedEnvelope {
