@@ -34,10 +34,14 @@ object CoordTransform {
 
     fun gcj02ToWgs84(lat: Double, lon: Double): LatLon {
         if (isOutOfChina(lat, lon)) return LatLon(lat, lon)
-        val (dLat, dLon) = delta(lat, lon)
-        val mgLat = lat + dLat
-        val mgLon = lon + dLon
-        return LatLon(lat * 2 - mgLat, lon * 2 - mgLon)
+        var wgsLat = lat
+        var wgsLon = lon
+        repeat(6) {
+            val (dLat, dLon) = delta(wgsLat, wgsLon)
+            wgsLat = lat - dLat
+            wgsLon = lon - dLon
+        }
+        return LatLon(wgsLat, wgsLon)
     }
 
     fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {

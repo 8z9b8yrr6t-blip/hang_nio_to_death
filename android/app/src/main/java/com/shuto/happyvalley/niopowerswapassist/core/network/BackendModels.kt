@@ -1,5 +1,6 @@
 package com.shuto.happyvalley.niopowerswapassist.core.network
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -16,11 +17,13 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 
+@OptIn(ExperimentalSerializationApi::class)
 val BackendJson: Json = Json {
     ignoreUnknownKeys = true
     isLenient = true
     coerceInputValues = true
     explicitNulls = false
+    encodeDefaults = true
 }
 
 /** Accepts JSON numbers, booleans (`true`->1, `false`->0), or numeric strings cleanly. */

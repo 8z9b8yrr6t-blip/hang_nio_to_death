@@ -71,6 +71,16 @@ class WriteGuardAndApiClientTest {
         )
         assertNull(inputWithoutMirror.mirrorConfirmation)
         assertNull(inputWithoutMirror.expandMirrors)
+
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setBody("""{"action":"guard-on","status":"ok","verified":true}""")
+        )
+        client.executeVehicleAction(inputWithoutMirror)
+        val recordedNoMirror = server.takeRequest().body.readUtf8()
+        assertTrue(recordedNoMirror.contains("ENABLE GUARD MODE"))
+        assertFalse(recordedNoMirror.contains("mirror_confirmation"))
+        assertFalse(recordedNoMirror.contains("EXPAND MIRRORS"))
     }
 
     @Test(expected = IllegalArgumentException::class)
