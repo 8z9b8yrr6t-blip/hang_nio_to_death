@@ -1,17 +1,20 @@
 package com.shuto.happyvalley.niopowerswapassist.feature.navigation
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.EvStation
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -23,6 +26,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -38,7 +43,14 @@ import com.shuto.happyvalley.niopowerswapassist.core.designsystem.NioAssistTheme
 import com.shuto.happyvalley.niopowerswapassist.core.designsystem.StyleQuickTogglePill
 import com.shuto.happyvalley.niopowerswapassist.core.security.UserPreferences
 import com.shuto.happyvalley.niopowerswapassist.di.AppContainer
+import com.shuto.happyvalley.niopowerswapassist.feature.insights.ChargingCurveScreen
+import com.shuto.happyvalley.niopowerswapassist.feature.insights.ChargingListScreen
 import com.shuto.happyvalley.niopowerswapassist.feature.insights.InsightsScreen
+import com.shuto.happyvalley.niopowerswapassist.feature.insights.InsightsViewModel
+import com.shuto.happyvalley.niopowerswapassist.feature.insights.SwapDetailScreen
+import com.shuto.happyvalley.niopowerswapassist.feature.insights.SwapsListScreen
+import com.shuto.happyvalley.niopowerswapassist.feature.insights.TripTrackDetailScreen
+import com.shuto.happyvalley.niopowerswapassist.feature.insights.TripsListScreen
 import com.shuto.happyvalley.niopowerswapassist.feature.settings.SettingsScreen
 import com.shuto.happyvalley.niopowerswapassist.feature.settings.SettingsViewModel
 import com.shuto.happyvalley.niopowerswapassist.feature.station.StationScreen
@@ -54,6 +66,34 @@ private enum class TopTab(val label: String, val title: String, val icon: ImageV
     SETTINGS("设置", "设置与账号", Icons.Outlined.Settings)
 }
 
+private sealed interface AppSubRoute {
+    val headerTitle: String
+
+    data object ChargingList : AppSubRoute {
+        override val headerTitle: String = "充电记录"
+    }
+
+    data class ChargingCurve(val sessionId: String?) : AppSubRoute {
+        override val headerTitle: String = if (sessionId == null) "实时充电曲线" else "充电详情曲线"
+    }
+
+    data object TripsList : AppSubRoute {
+        override val headerTitle: String = "全部行程"
+    }
+
+    data class TripDetail(val tripId: String) : AppSubRoute {
+        override val headerTitle: String = "行程轨迹与明细"
+    }
+
+    data object SwapsList : AppSubRoute {
+        override val headerTitle: String = "换电记录"
+    }
+
+    data class SwapDetail(val swapId: String) : AppSubRoute {
+        override val headerTitle: String = "换电账单详情"
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NioAssistRoot(container: AppContainer) {
@@ -62,6 +102,7 @@ fun NioAssistRoot(container: AppContainer) {
 
     val vehicleVm: VehicleViewModel = viewModel(factory = VehicleViewModel.Factory(container.repository))
     val stationVm: StationViewModel = viewModel(factory = StationViewModel.Factory(container.repository))
+    val insightsVm: InsightsViewModel = viewModel(factory = InsightsViewModel.Factory(container.repository))
     val settingsVm: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory(container.repository))
 
     NioAssistTheme(
@@ -71,14 +112,29 @@ fun NioAssistRoot(container: AppContainer) {
         val tokens = LocalNioTokens.current
         var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
         val activeTab = TopTab.entries[selectedTabIndex]
+        val backStack = remember { mutableStateListOf<AppSubRoute>() }
+        val currentSubRoute = backStack.lastOrNull()
+
+        BackHandler(enabled = currentSubRoute != null) {
+            if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex)
+        }
 
         Scaffold(
             containerColor = tokens.canvas,
             topBar = {
                 TopAppBar(
+                    navigationIcon = {
+                        if (currentSubRoute != null) {
+                            IconButton(onClick = {
+                                if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex)
+                            }) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                            }
+                        }
+                    },
                     title = {
                         Text(
-                            text = activeTab.title,
+                            text = currentSubRoute?.headerTitle ?: activeTab.title,
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                         )
                     },
@@ -101,22 +157,24 @@ fun NioAssistRoot(container: AppContainer) {
                 )
             },
             bottomBar = {
-                NavigationBar(containerColor = tokens.navContainer) {
-                    TopTab.entries.forEachIndexed { index, tab ->
-                        val selected = index == selectedTabIndex
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { selectedTabIndex = index },
-                            icon = { Icon(tab.icon, contentDescription = tab.label) },
-                            label = { Text(tab.label) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = tokens.blue,
-                                selectedTextColor = tokens.blue,
-                                indicatorColor = tokens.navIndicator,
-                                unselectedIconColor = tokens.textSecondary,
-                                unselectedTextColor = tokens.textSecondary
+                if (currentSubRoute == null) {
+                    NavigationBar(containerColor = tokens.navContainer) {
+                        TopTab.entries.forEachIndexed { index, tab ->
+                            val selected = index == selectedTabIndex
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { selectedTabIndex = index },
+                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                label = { Text(tab.label) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = tokens.blue,
+                                    selectedTextColor = tokens.blue,
+                                    indicatorColor = tokens.navIndicator,
+                                    unselectedIconColor = tokens.textSecondary,
+                                    unselectedTextColor = tokens.textSecondary
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }
@@ -126,19 +184,53 @@ fun NioAssistRoot(container: AppContainer) {
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                when (activeTab) {
-                    TopTab.VEHICLE -> VehicleScreen(
-                        viewModel = vehicleVm,
-                        onOpenSettings = { selectedTabIndex = TopTab.SETTINGS.ordinal }
+                when (val route = currentSubRoute) {
+                    AppSubRoute.ChargingList -> ChargingListScreen(
+                        viewModel = insightsVm,
+                        onOpenCurrentCurve = { backStack.add(AppSubRoute.ChargingCurve(null)) },
+                        onOpenSessionCurve = { sid -> backStack.add(AppSubRoute.ChargingCurve(sid)) }
                     )
-                    TopTab.STATION -> StationScreen(
-                        viewModel = stationVm,
-                        onOpenSettings = { selectedTabIndex = TopTab.SETTINGS.ordinal }
+                    is AppSubRoute.ChargingCurve -> ChargingCurveScreen(
+                        viewModel = insightsVm,
+                        sessionId = route.sessionId
                     )
-                    TopTab.INSIGHTS -> InsightsScreen(
-                        onOpenSettings = { selectedTabIndex = TopTab.SETTINGS.ordinal }
+                    AppSubRoute.TripsList -> TripsListScreen(
+                        viewModel = insightsVm,
+                        onOpenTripDetail = { tid -> backStack.add(AppSubRoute.TripDetail(tid)) }
                     )
-                    TopTab.SETTINGS -> SettingsScreen(viewModel = settingsVm)
+                    is AppSubRoute.TripDetail -> TripTrackDetailScreen(
+                        viewModel = insightsVm,
+                        tripId = route.tripId
+                    )
+                    AppSubRoute.SwapsList -> SwapsListScreen(
+                        viewModel = insightsVm,
+                        onOpenSwapDetail = { sid -> backStack.add(AppSubRoute.SwapDetail(sid)) }
+                    )
+                    is AppSubRoute.SwapDetail -> SwapDetailScreen(
+                        viewModel = insightsVm,
+                        swapId = route.swapId
+                    )
+                    null -> when (activeTab) {
+                        TopTab.VEHICLE -> VehicleScreen(
+                            viewModel = vehicleVm,
+                            onOpenSettings = { selectedTabIndex = TopTab.SETTINGS.ordinal },
+                            onOpenChargingCurve = { backStack.add(AppSubRoute.ChargingCurve(null)) },
+                            onOpenTrips = { backStack.add(AppSubRoute.TripsList) },
+                            onOpenSwaps = { backStack.add(AppSubRoute.SwapsList) }
+                        )
+                        TopTab.STATION -> StationScreen(
+                            viewModel = stationVm,
+                            onOpenSettings = { selectedTabIndex = TopTab.SETTINGS.ordinal }
+                        )
+                        TopTab.INSIGHTS -> InsightsScreen(
+                            viewModel = insightsVm,
+                            onOpenSettings = { selectedTabIndex = TopTab.SETTINGS.ordinal },
+                            onOpenChargingList = { backStack.add(AppSubRoute.ChargingList) },
+                            onOpenTripsList = { backStack.add(AppSubRoute.TripsList) },
+                            onOpenSwapsList = { backStack.add(AppSubRoute.SwapsList) }
+                        )
+                        TopTab.SETTINGS -> SettingsScreen(viewModel = settingsVm)
+                    }
                 }
             }
         }
