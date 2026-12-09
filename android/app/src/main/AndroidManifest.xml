@@ -27,6 +27,70 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".core.tiles.QuickControlActionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.NioAssist.Dialog" />
+
+        <receiver
+            android:name=".core.widgets.VehicleStatusWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_vehicle_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_vehicle_info" />
+        </receiver>
+
+        <receiver
+            android:name=".core.widgets.StationStatusWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_station_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_station_info" />
+        </receiver>
+
+        <service
+            android:name=".core.tiles.LockVehicleTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_lock"
+            android:label="@string/tile_lock_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".core.tiles.ClimateControlTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_ac"
+            android:label="@string/tile_ac_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".core.tiles.FindVehicleTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_find"
+            android:label="@string/tile_find_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
     </application>
 
 </manifest>

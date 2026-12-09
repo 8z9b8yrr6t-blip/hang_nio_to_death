@@ -236,7 +236,12 @@ class SettingsViewModel(
     fun notificationDiagnostics(context: Context): String {
         val enabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
         val liveNote = if (Build.VERSION.SDK_INT >= 36) {
-            "Android 16 实时更新就绪"
+            val nm = context.getSystemService(android.app.NotificationManager::class.java)
+            if (nm?.canPostPromotedNotifications() == true) {
+                "Android 16 实时更新胶囊已开启"
+            } else {
+                "Android 16 实时更新尚未授权（可在系统通知设置中打开）"
+            }
         } else {
             "标准进度通知模式（Android ${Build.VERSION.RELEASE}）"
         }
