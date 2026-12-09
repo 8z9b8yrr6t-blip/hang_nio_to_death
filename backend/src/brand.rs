@@ -29,7 +29,8 @@ pub(crate) const NIO_VEHICLE_USER_AGENT: &str =
 
 pub(crate) const ONVO_APP_ORIGIN: &str = "https://app-alps.nio.com";
 pub(crate) const ONVO_STATUS_ORIGIN: &str = "https://icar.onvo.cn";
-pub(crate) const ONVO_STATION_PATH_PREFIX: &str = "/alps/app/bff/map/resources/v1/";
+pub(crate) const ONVO_SWITCH_CARS_PATH: &str = "/api/1/poseidon/switch/cars";
+pub(crate) const ONVO_STATION_PATH_PREFIX: &str = "/alps/app/bff/map/resources/v1/swap/";
 pub(crate) const ONVO_NEARBY_AROUND_PATH: &str =
     "/alps/app/bff/map/resources/v1/scene/around/recall";
 pub(crate) const ONVO_STATION_SEARCH_PATH: &str = "/alps/app/bff/map/resources/v1/scene/search";
@@ -66,13 +67,32 @@ impl Brand {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LoginHashType {
+    #[default]
+    Md5,
+    Sha256,
+}
+
+impl LoginHashType {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "md5" => Some(Self::Md5),
+            "sha256" => Some(Self::Sha256),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BrandProfile {
     pub brand: Brand,
     pub app_origin: String,
     pub status_origin: String,
+    pub switch_cars_origin: Option<String>,
     pub gateway_origin: String,
     pub signing_salt: String,
+    pub login_hash_type: LoginHashType,
     pub mobile_aes_key: [u8; 32],
     pub mobile_aes_iv: [u8; 16],
     pub response_aes_key: [u8; 16],
@@ -105,8 +125,10 @@ impl BrandProfile {
             brand: Brand::Nio,
             app_origin: NIO_APP_ORIGIN.to_owned(),
             status_origin: NIO_STATUS_ORIGIN.to_owned(),
+            switch_cars_origin: None,
             gateway_origin: NIO_GATEWAY_ORIGIN.to_owned(),
             signing_salt: NIO_SIGNING_SALT.to_owned(),
+            login_hash_type: LoginHashType::Md5,
             mobile_aes_key: NIO_MOBILE_AES_KEY,
             mobile_aes_iv: NIO_MOBILE_AES_IV,
             response_aes_key: NIO_RESPONSE_AES_KEY,
@@ -133,8 +155,10 @@ impl BrandProfile {
             brand: Brand::Onvo,
             app_origin: ONVO_APP_ORIGIN.to_owned(),
             status_origin: ONVO_STATUS_ORIGIN.to_owned(),
+            switch_cars_origin: None,
             gateway_origin: NIO_GATEWAY_ORIGIN.to_owned(),
             signing_salt: signing_salt.into(),
+            login_hash_type: LoginHashType::Sha256,
             mobile_aes_key: NIO_MOBILE_AES_KEY,
             mobile_aes_iv: NIO_MOBILE_AES_IV,
             response_aes_key: NIO_RESPONSE_AES_KEY,
@@ -145,7 +169,7 @@ impl BrandProfile {
             sms_path: DEFAULT_SMS_PATH.to_owned(),
             login_path: DEFAULT_LOGIN_PATH.to_owned(),
             widget_info_path: DEFAULT_WIDGET_INFO_PATH.to_owned(),
-            switch_cars_path: DEFAULT_SWITCH_CARS_PATH.to_owned(),
+            switch_cars_path: ONVO_SWITCH_CARS_PATH.to_owned(),
             station_path_prefix: ONVO_STATION_PATH_PREFIX.to_owned(),
             nearby_around_path: ONVO_NEARBY_AROUND_PATH.to_owned(),
             station_search_path: ONVO_STATION_SEARCH_PATH.to_owned(),
@@ -196,8 +220,18 @@ impl BrandProfile {
         if let Some(raw) = non_empty("NIO_STATUS_ORIGIN") {
             profile.status_origin = parse_https_origin("NIO_STATUS_ORIGIN", &raw)?;
         }
+        if let Some(raw) = non_empty("NIO_SWITCH_CARS_ORIGIN") {
+            profile.switch_cars_origin = Some(parse_https_origin("NIO_SWITCH_CARS_ORIGIN", &raw)?);
+        }
         if let Some(raw) = non_empty("NIO_GATEWAY_ORIGIN") {
             profile.gateway_origin = parse_https_origin("NIO_GATEWAY_ORIGIN", &raw)?;
+        }
+        if let Some(raw) = non_empty("NIO_LOGIN_HASH_TYPE") {
+            profile.login_hash_type =
+                LoginHashType::parse(&raw).ok_or_else(|| ConfigError::Invalid {
+                    name: "NIO_LOGIN_HASH_TYPE",
+                    message: "use md5 or sha256".to_owned(),
+                })?;
         }
 
         if let Some(raw) = non_empty("NIO_SMS_PATH") {
@@ -308,8 +342,17 @@ impl BrandProfile {
         format!("{}{}", self.app_origin, self.widget_info_path)
     }
 
+    pub fn switch_cars_origin(&self) -> &str {
+        self.switch_cars_origin
+            .as_deref()
+            .unwrap_or(match self.brand {
+                Brand::Nio => &self.app_origin,
+                Brand::Onvo => &self.status_origin,
+            })
+    }
+
     pub fn switch_cars_url(&self) -> String {
-        format!("{}{}", self.app_origin, self.switch_cars_path)
+        format!("{}{}", self.switch_cars_origin(), self.switch_cars_path)
     }
 
     pub fn login_user_agent(&self, app_ver: &str) -> String {
@@ -533,8 +576,17 @@ mod tests {
             "https://gateway-front-external.nio.com"
         );
         assert_eq!(profile.signing_salt, "2bc9b00fdcf8f7ded6d77afdd7077e79");
+        assert_eq!(profile.login_hash_type, LoginHashType::Md5);
         assert_eq!(profile.default_app_id(), Some("10002"));
         assert_eq!(profile.app_host().as_deref(), Some("app.nio.com"));
+        assert_eq!(
+            profile.switch_cars_url(),
+            "https://app.nio.com/app/api/icar/v2/switch/cars"
+        );
+        assert_eq!(
+            profile.station_path_prefix,
+            "/nio/app/bff/map/resources/v1/swap/"
+        );
         assert_eq!(profile.vehicle_user_agent("6.9.0"), NIO_VEHICLE_USER_AGENT);
     }
 
@@ -557,8 +609,17 @@ mod tests {
         assert_eq!(onvo.brand, Brand::Onvo);
         assert_eq!(onvo.app_origin, "https://app-alps.nio.com");
         assert_eq!(onvo.status_origin, "https://icar.onvo.cn");
+        assert_eq!(onvo.login_hash_type, LoginHashType::Sha256);
         assert_eq!(onvo.app_host().as_deref(), Some("app-alps.nio.com"));
         assert_eq!(onvo.default_app_id(), None);
+        assert_eq!(
+            onvo.switch_cars_url(),
+            "https://icar.onvo.cn/api/1/poseidon/switch/cars"
+        );
+        assert_eq!(
+            onvo.station_path_prefix,
+            "/alps/app/bff/map/resources/v1/swap/"
+        );
         assert_eq!(
             onvo.nearby_around_path,
             "/alps/app/bff/map/resources/v1/scene/around/recall"
@@ -568,6 +629,29 @@ mod tests {
             "/alps/app/bff/map/resources/v1/scene/search"
         );
         assert_eq!(onvo.coupon_path, "/app/api/coupon/v2/coupon/list");
+
+        let custom = BrandProfile::from_lookup(&lookup_from(&[
+            ("NIO_BRAND", "onvo"),
+            ("NIO_SIGNING_SALT", "onvo-test-salt"),
+            ("NIO_SWITCH_CARS_ORIGIN", "https://app-alps.nio.com"),
+            ("NIO_LOGIN_HASH_TYPE", "md5"),
+        ]))
+        .unwrap();
+        assert_eq!(custom.login_hash_type, LoginHashType::Md5);
+        assert_eq!(
+            custom.switch_cars_url(),
+            "https://app-alps.nio.com/api/1/poseidon/switch/cars"
+        );
+
+        let invalid_hash =
+            BrandProfile::from_lookup(&lookup_from(&[("NIO_LOGIN_HASH_TYPE", "sha1")]));
+        assert!(matches!(
+            invalid_hash,
+            Err(ConfigError::Invalid {
+                name: "NIO_LOGIN_HASH_TYPE",
+                ..
+            })
+        ));
     }
 
     #[test]

@@ -15,11 +15,12 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::Sha256;
 use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
 
-use crate::brand::BrandProfile;
+use crate::brand::{BrandProfile, LoginHashType};
 
 #[derive(Clone)]
 pub struct LoginProfile {
@@ -223,6 +224,7 @@ impl NioLogin {
             &self.profile.brand.signing_salt,
             &query,
             form,
+            self.profile.brand.login_hash_type,
         )?;
         let mut request = self
             .client
@@ -263,8 +265,14 @@ fn signed_url_with(
     salt: &str,
     query: &[(&str, String)],
     form: &[(&str, String)],
+    hash_type: LoginHashType,
 ) -> Result<Url, LoginError> {
-    let query_encoded: Vec<String> = query
+    let mut effective_query = query.to_vec();
+    if hash_type == LoginHashType::Sha256 && !effective_query.iter().any(|(k, _)| *k == "hash_type")
+    {
+        effective_query.push(("hash_type", "sha256".to_owned()));
+    }
+    let query_encoded: Vec<String> = effective_query
         .iter()
         .map(|(k, v)| {
             let mut serializer = url::form_urlencoded::Serializer::new(String::new());
@@ -272,15 +280,18 @@ fn signed_url_with(
             serializer.finish()
         })
         .collect();
-    let mut canonical = query_encoded.clone();
+    let mut canonical = query_encoded;
     canonical.extend(form.iter().map(|(k, v)| format!("{k}={v}")));
     canonical.sort();
     let material = format!("POST{path}?{}{}", canonical.join("&"), salt);
-    let sign = format!("{:x}", Md5::digest(material.as_bytes()));
+    let sign = match hash_type {
+        LoginHashType::Md5 => format!("{:x}", Md5::digest(material.as_bytes())),
+        LoginHashType::Sha256 => format!("{:x}", Sha256::digest(material.as_bytes())),
+    };
     let mut url =
         Url::parse(&format!("{origin}{path}")).map_err(|_| LoginError::InvalidResponse)?;
     url.query_pairs_mut()
-        .extend_pairs(query.iter().map(|(k, v)| (*k, v.as_str())))
+        .extend_pairs(effective_query.iter().map(|(k, v)| (*k, v.as_str())))
         .append_pair("sign", &sign);
     Ok(url)
 }
@@ -368,6 +379,7 @@ mod tests {
             NIO_SIGNING_SALT,
             &query,
             &form,
+            brand.login_hash_type,
         )
         .unwrap();
         assert_eq!(
@@ -387,19 +399,37 @@ mod tests {
             &onvo.signing_salt,
             &query,
             &form,
+            onvo.login_hash_type,
         )
         .unwrap();
         assert_eq!(url.host_str(), Some("app-alps.nio.com"));
+        assert_eq!(
+            url.query_pairs()
+                .find(|(k, _)| k == "hash_type")
+                .map(|(_, v)| v.into_owned())
+                .as_deref(),
+            Some("sha256")
+        );
+        let onvo_sign = url
+            .query_pairs()
+            .find(|(k, _)| k == "sign")
+            .unwrap()
+            .1
+            .into_owned();
+        assert_eq!(onvo_sign.len(), 64);
+
+        let nio = BrandProfile::nio();
         let nio_url = signed_url_with(
-            &BrandProfile::nio().app_origin,
-            &BrandProfile::nio().sms_path,
+            &nio.app_origin,
+            &nio.sms_path,
             NIO_SIGNING_SALT,
             &query,
             &form,
+            nio.login_hash_type,
         )
         .unwrap();
         assert_ne!(
-            url.query_pairs().find(|(k, _)| k == "sign").unwrap().1,
+            onvo_sign,
             nio_url.query_pairs().find(|(k, _)| k == "sign").unwrap().1
         );
     }

@@ -529,7 +529,7 @@ impl ControlClient {
         let payload = self
             .request(
                 Method::GET,
-                &self.profile.brand.app_origin,
+                self.profile.brand.switch_cars_origin(),
                 &self.profile.brand.switch_cars_path,
                 &[],
                 None,

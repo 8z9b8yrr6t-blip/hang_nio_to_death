@@ -633,6 +633,12 @@ fn capacity_from(battery_id: &str, description: Option<&str>) -> Option<f64> {
     if description.contains("70") {
         return Some(70.0);
     }
+    if description.contains("85") {
+        return Some(85.0);
+    }
+    if description.contains("60") {
+        return Some(60.0);
+    }
     None
 }
 
@@ -644,6 +650,7 @@ fn capacity_from_value(value: &Value, battery_id: &str, description: Option<&str
     }
     capacity_from_series(&value["battery_cap_series"])
         .or_else(|| capacity_from(battery_id, description))
+        .or_else(|| capacity_from_cap_level(&value["battery_cap_level"]))
 }
 
 fn capacity_from_series(value: &Value) -> Option<f64> {
@@ -653,6 +660,18 @@ fn capacity_from_series(value: &Value) -> Option<f64> {
         2 => Some(100.0),
         // Observed on packs whose description reads "(102kWh)"; it is also
         // the target_battery_cap_level the app sends for that pack.
+        8 => Some(102.0),
+        _ => None,
+    }
+}
+
+fn capacity_from_cap_level(value: &Value) -> Option<f64> {
+    match i64_value(value)? {
+        // Observed on 4th-gen shared swap stations:
+        // level 5 = "(60kWh)" ("乐道标准续航级"),
+        // level 6 = "(85kWh)" ("乐道长续航级").
+        5 => Some(60.0),
+        6 => Some(85.0),
         8 => Some(102.0),
         _ => None,
     }
@@ -758,7 +777,7 @@ mod tests {
         let onvo = BrandProfile::onvo_base("onvo-salt");
         let headers = HashMap::from([("Authorization".to_owned(), "Bearer token".to_owned())]);
         let url = signed_url_if_supported_for_brand(
-            "https://app-alps.nio.com/alps/app/bff/map/resources/v1/resource/new-station/detail?a=1",
+            "https://app-alps.nio.com/alps/app/bff/map/resources/v1/swap/PS-NIO-test?a=1",
             &headers,
             1_700_000_000,
             &onvo,
@@ -1024,5 +1043,54 @@ mod tests {
             assert_eq!(battery.capacity_kwh, Some(capacity));
             assert_eq!(battery.battery_id, None);
         }
+    }
+
+    #[test]
+    fn recognises_onvo_60_and_85_kwh_packs_from_shared_station_payload() {
+        assert_eq!(capacity_from("", Some("(60kWh)")), Some(60.0));
+        assert_eq!(capacity_from("", Some("(85kWh)")), Some(85.0));
+        assert_eq!(
+            capacity_from_value(&serde_json::json!({"battery_cap_level": 5}), "", None),
+            Some(60.0)
+        );
+        assert_eq!(
+            capacity_from_value(&serde_json::json!({"battery_cap_level": 6}), "", None),
+            Some(85.0)
+        );
+
+        let payload = serde_json::json!({
+            "battery": {"battery_cap_level_sort_list": [
+                {
+                    "battery_cap_level": 1,
+                    "battery_list": [
+                        {"battery_cap_level": 1, "lower_case_desc": "(70/75kWh)", "progress": 100.0, "battery_occupied": false}
+                    ]
+                },
+                {
+                    "battery_tab_name": "其他 (2)",
+                    "battery_list": [
+                        {"battery_cap_level": 5, "lower_case_desc": "(60kWh)", "battery_cap_series_desc": "乐道标准续航级", "progress": 100.0, "battery_occupied": false},
+                        {"battery_cap_level": 6, "lower_case_desc": "(85kWh)", "battery_cap_series_desc": "乐道长续航级", "progress": 100.0, "battery_occupied": false}
+                    ]
+                }
+            ]}
+        });
+        let at = DateTime::parse_from_rfc3339("2026-12-09T06:40:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let details = parse_live_details(&payload, at);
+        assert_eq!(details.battery_readiness.len(), 3);
+        let capacities: Vec<Option<f64>> = details
+            .battery_readiness
+            .iter()
+            .map(|battery| battery.capacity_kwh)
+            .collect();
+        assert_eq!(capacities, vec![Some(75.0), Some(60.0), Some(85.0)]);
+        assert!(
+            details
+                .battery_readiness
+                .iter()
+                .all(|battery| battery.battery_id.is_none())
+        );
     }
 }
