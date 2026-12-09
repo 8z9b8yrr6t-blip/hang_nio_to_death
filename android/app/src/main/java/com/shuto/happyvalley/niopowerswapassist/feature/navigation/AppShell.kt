@@ -51,12 +51,17 @@ import com.shuto.happyvalley.niopowerswapassist.feature.insights.SwapDetailScree
 import com.shuto.happyvalley.niopowerswapassist.feature.insights.SwapsListScreen
 import com.shuto.happyvalley.niopowerswapassist.feature.insights.TripTrackDetailScreen
 import com.shuto.happyvalley.niopowerswapassist.feature.insights.TripsListScreen
+import com.shuto.happyvalley.niopowerswapassist.feature.route.RouteSendScreen
+import com.shuto.happyvalley.niopowerswapassist.feature.route.RouteViewModel
 import com.shuto.happyvalley.niopowerswapassist.feature.settings.SettingsScreen
 import com.shuto.happyvalley.niopowerswapassist.feature.settings.SettingsViewModel
 import com.shuto.happyvalley.niopowerswapassist.feature.station.StationScreen
 import com.shuto.happyvalley.niopowerswapassist.feature.station.StationViewModel
+import com.shuto.happyvalley.niopowerswapassist.feature.vehicle.VehicleControlSheetContent
 import com.shuto.happyvalley.niopowerswapassist.feature.vehicle.VehicleScreen
 import com.shuto.happyvalley.niopowerswapassist.feature.vehicle.VehicleViewModel
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.runtime.mutableStateOf
 import kotlinx.coroutines.launch
 
 private enum class TopTab(val label: String, val title: String, val icon: ImageVector) {
@@ -92,6 +97,10 @@ private sealed interface AppSubRoute {
     data class SwapDetail(val swapId: String) : AppSubRoute {
         override val headerTitle: String = "换电账单详情"
     }
+
+    data object RouteSend : AppSubRoute {
+        override val headerTitle: String = "规划并发送路线"
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -103,13 +112,27 @@ fun NioAssistRoot(container: AppContainer) {
     val vehicleVm: VehicleViewModel = viewModel(factory = VehicleViewModel.Factory(container.repository))
     val stationVm: StationViewModel = viewModel(factory = StationViewModel.Factory(container.repository))
     val insightsVm: InsightsViewModel = viewModel(factory = InsightsViewModel.Factory(container.repository))
+    val routeVm: RouteViewModel = viewModel(factory = RouteViewModel.Factory(container.repository))
     val settingsVm: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory(container.repository))
+
+    val vehicleUiState by vehicleVm.uiState.collectAsStateWithLifecycle()
+    var showControlSheet by remember { mutableStateOf(false) }
 
     NioAssistTheme(
         designStyle = prefs.designStyle,
         themeMode = prefs.themeMode
     ) {
         val tokens = LocalNioTokens.current
+        if (showControlSheet) {
+            ModalBottomSheet(onDismissRequest = { showControlSheet = false }) {
+                VehicleControlSheetContent(
+                    state = vehicleUiState,
+                    onExecuteAction = { action, mirrors, temp, recirc ->
+                        vehicleVm.executeAction(action, mirrors, temp, recirc)
+                    }
+                )
+            }
+        }
         var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
         val activeTab = TopTab.entries[selectedTabIndex]
         val backStack = remember { mutableStateListOf<AppSubRoute>() }
@@ -210,13 +233,22 @@ fun NioAssistRoot(container: AppContainer) {
                         viewModel = insightsVm,
                         swapId = route.swapId
                     )
+                    AppSubRoute.RouteSend -> RouteSendScreen(
+                        viewModel = routeVm,
+                        onOpenSettings = {
+                            backStack.clear()
+                            selectedTabIndex = TopTab.SETTINGS.ordinal
+                        }
+                    )
                     null -> when (activeTab) {
                         TopTab.VEHICLE -> VehicleScreen(
                             viewModel = vehicleVm,
                             onOpenSettings = { selectedTabIndex = TopTab.SETTINGS.ordinal },
+                            onOpenControlSheet = { showControlSheet = true },
                             onOpenChargingCurve = { backStack.add(AppSubRoute.ChargingCurve(null)) },
                             onOpenTrips = { backStack.add(AppSubRoute.TripsList) },
-                            onOpenSwaps = { backStack.add(AppSubRoute.SwapsList) }
+                            onOpenSwaps = { backStack.add(AppSubRoute.SwapsList) },
+                            onOpenRouteSend = { backStack.add(AppSubRoute.RouteSend) }
                         )
                         TopTab.STATION -> StationScreen(
                             viewModel = stationVm,
