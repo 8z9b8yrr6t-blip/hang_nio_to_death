@@ -15,6 +15,7 @@ use thiserror::Error;
 use url::Url;
 
 use crate::{
+    brand::BrandProfile,
     config::StationConfig,
     models::{
         BatteryObservation, StationBatteryReadiness, StationFeeItem, StationFeePeriod,
@@ -23,13 +24,6 @@ use crate::{
 };
 
 type Aes128CbcDec = cbc::Decryptor<Aes128>;
-
-const SUPPORTED_HOST: &str = "app.nio.com";
-const SUPPORTED_PATH_PREFIX: &str = "/nio/app/bff/map/resources/v1/swap/";
-const SIGNING_SALT: &str = "2bc9b00fdcf8f7ded6d77afdd7077e79";
-// Protocol constants used by the upstream encrypted response, not account credentials.
-const RESPONSE_KEY: &[u8; 16] = b"kc1$[41_fpqxeg70";
-const RESPONSE_IV: &[u8; 16] = b"g3QNdti5qCEoFVCj";
 
 #[derive(Clone)]
 pub struct NioStationProvider {
@@ -82,7 +76,9 @@ pub enum ProviderError {
 
 #[derive(Deserialize)]
 struct EncryptedEnvelope {
-    data: String,
+    data: Value,
+    #[serde(default)]
+    encrypt_type: Option<u64>,
 }
 
 impl From<reqwest::Error> for ProviderError {
@@ -138,6 +134,7 @@ impl NioStationProvider {
                 name,
                 url,
                 headers: self.config.headers.clone(),
+                brand: self.config.brand.clone(),
             },
         }
     }
@@ -185,10 +182,11 @@ impl NioStationProvider {
     }
 
     async fn fetch_payload(&self) -> Result<Value, ProviderError> {
-        let url = signed_url_if_supported(
+        let url = signed_url_if_supported_for_brand(
             &self.config.url,
             &self.config.headers,
             Utc::now().timestamp(),
+            &self.config.brand,
         )?;
         let response = self.client.get(url).send().await?;
         let status = response.status();
@@ -199,11 +197,39 @@ impl NioStationProvider {
             .json::<EncryptedEnvelope>()
             .await
             .map_err(|error| ProviderError::InvalidEnvelope(error.to_string()))?;
-        let decrypted = decrypt_payload(&envelope.data)?;
-        let payload: Value = serde_json::from_slice(&decrypted)
-            .map_err(|error| ProviderError::InvalidPayload(error.to_string()))?;
+        decode_envelope(envelope, &self.config.brand)
+    }
+}
 
-        Ok(payload)
+fn decode_envelope(
+    envelope: EncryptedEnvelope,
+    brand: &BrandProfile,
+) -> Result<Value, ProviderError> {
+    match envelope.encrypt_type {
+        Some(0) => {
+            if envelope.data.is_object() {
+                Ok(envelope.data)
+            } else {
+                Err(ProviderError::InvalidEnvelope(
+                    "expected JSON object station payload".to_owned(),
+                ))
+            }
+        }
+        None if envelope.data.is_object() => Ok(envelope.data),
+        None | Some(1) => {
+            let encoded = envelope.data.as_str().ok_or_else(|| {
+                ProviderError::InvalidEnvelope(
+                    "expected encrypted station payload string".to_owned(),
+                )
+            })?;
+            let decrypted =
+                decrypt_payload_with(encoded, &brand.response_aes_key, &brand.response_aes_iv)?;
+            serde_json::from_slice(&decrypted)
+                .map_err(|error| ProviderError::InvalidPayload(error.to_string()))
+        }
+        Some(other) => Err(ProviderError::InvalidEnvelope(format!(
+            "unsupported encrypt_type {other}"
+        ))),
     }
 }
 
@@ -373,18 +399,28 @@ fn parse_live_details(payload: &Value, captured_at: DateTime<Utc>) -> StationLiv
     }
 }
 
+#[cfg(test)]
 fn signed_url_if_supported(
     raw_url: &str,
     headers: &HashMap<String, String>,
     timestamp: i64,
+) -> Result<Url, ProviderError> {
+    signed_url_if_supported_for_brand(raw_url, headers, timestamp, &BrandProfile::nio())
+}
+
+fn signed_url_if_supported_for_brand(
+    raw_url: &str,
+    headers: &HashMap<String, String>,
+    timestamp: i64,
+    brand: &BrandProfile,
 ) -> Result<Url, ProviderError> {
     let mut url =
         Url::parse(raw_url).map_err(|error| ProviderError::InvalidUrl(error.to_string()))?;
     if url.scheme() != "https" {
         return Err(ProviderError::InsecureUrl);
     }
-    if url.host_str().map(str::to_ascii_lowercase).as_deref() != Some(SUPPORTED_HOST)
-        || !url.path().starts_with(SUPPORTED_PATH_PREFIX)
+    if url.host_str().map(str::to_ascii_lowercase) != brand.app_host()
+        || !url.path().starts_with(&brand.station_path_prefix)
     {
         return Ok(url);
     }
@@ -433,7 +469,7 @@ fn signed_url_if_supported(
         "GET{}?{}{}{}",
         url.path(),
         canonical_query,
-        SIGNING_SALT,
+        brand.signing_salt,
         normalized_authorization
     );
     let sign = format!("{:x}", Md5::digest(sign_text.as_bytes()));
@@ -445,11 +481,24 @@ fn signed_url_if_supported(
     Ok(url)
 }
 
+#[cfg(test)]
 pub(crate) fn decrypt_payload(ciphertext_base64: &str) -> Result<Vec<u8>, ProviderError> {
+    decrypt_payload_with(
+        ciphertext_base64,
+        &crate::brand::NIO_RESPONSE_AES_KEY,
+        &crate::brand::NIO_RESPONSE_AES_IV,
+    )
+}
+
+pub(crate) fn decrypt_payload_with(
+    ciphertext_base64: &str,
+    key: &[u8; 16],
+    iv: &[u8; 16],
+) -> Result<Vec<u8>, ProviderError> {
     let ciphertext = BASE64
         .decode(ciphertext_base64)
         .map_err(|_| ProviderError::Decryption)?;
-    Aes128CbcDec::new(RESPONSE_KEY.into(), RESPONSE_IV.into())
+    Aes128CbcDec::new(key.into(), iv.into())
         .decrypt_padded_vec_mut::<Pkcs7>(&ciphertext)
         .map_err(|_| ProviderError::Decryption)
 }
@@ -695,10 +744,37 @@ mod tests {
     #[test]
     fn decrypts_protocol_envelope_data() {
         let plaintext = br#"{"battery":{"battery_list":[]}}"#;
-        let ciphertext = Aes128CbcEnc::new(RESPONSE_KEY.into(), RESPONSE_IV.into())
-            .encrypt_padded_vec_mut::<Pkcs7>(plaintext);
+        let ciphertext = Aes128CbcEnc::new(
+            (&crate::brand::NIO_RESPONSE_AES_KEY).into(),
+            (&crate::brand::NIO_RESPONSE_AES_IV).into(),
+        )
+        .encrypt_padded_vec_mut::<Pkcs7>(plaintext);
         let encoded = TEST_BASE64.encode(ciphertext);
         assert_eq!(decrypt_payload(&encoded).unwrap(), plaintext);
+    }
+
+    #[test]
+    fn signs_onvo_station_urls_and_accepts_plaintext_envelopes() {
+        let onvo = BrandProfile::onvo_base("onvo-salt");
+        let headers = HashMap::from([("Authorization".to_owned(), "Bearer token".to_owned())]);
+        let url = signed_url_if_supported_for_brand(
+            "https://app-alps.nio.com/alps/app/bff/map/resources/v1/resource/new-station/detail?a=1",
+            &headers,
+            1_700_000_000,
+            &onvo,
+        )
+        .unwrap();
+        assert!(url.query_pairs().any(|(k, _)| k == "sign"));
+
+        let decoded = decode_envelope(
+            EncryptedEnvelope {
+                data: serde_json::json!({"battery": {"battery_list": []}}),
+                encrypt_type: Some(0),
+            },
+            &onvo,
+        )
+        .unwrap();
+        assert!(decoded["battery"]["battery_list"].is_array());
     }
 
     #[test]
@@ -754,8 +830,8 @@ mod tests {
         let raw = std::fs::read(path).expect("read station response fixture");
         let envelope: EncryptedEnvelope =
             serde_json::from_slice(&raw).expect("parse station response envelope");
-        let decrypted = decrypt_payload(&envelope.data).expect("decrypt station response");
-        let payload: Value = serde_json::from_slice(&decrypted).expect("parse decrypted JSON");
+        let payload =
+            decode_envelope(envelope, &BrandProfile::nio()).expect("decode station response");
         let details = parse_live_details(&payload, Utc::now());
         assert!(
             !details.battery_readiness.is_empty(),

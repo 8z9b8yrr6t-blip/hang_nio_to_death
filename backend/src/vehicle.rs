@@ -15,21 +15,15 @@ use crate::models::{
     VehicleTripLocation, VehicleTripPage, VehicleTripTrack, VehicleTripTrackPoint,
 };
 
-const SIGNING_SALT: &str = "2bc9b00fdcf8f7ded6d77afdd7077e79";
 /// The journey detail track arrives at roughly one sample per 10 s; a long
 /// trip can legitimately exceed a thousand points. Anything above this bound is
 /// treated as a malformed response rather than stored.
 const MAX_TRACK_POINTS: usize = 5_000;
-const STATUS_ORIGIN: &str = "https://icar.nio.com";
-const WIDGET_INFO_URL: &str = "https://app.nio.com/app/api/icar/v2/widget/info";
-const SWITCH_CARS_URL: &str = "https://app.nio.com/app/api/icar/v2/switch/cars";
 /// A vehicle image is a small PNG/JPEG. Anything larger is refused rather than
 /// written to the database.
 const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 const WIDGET_FUNCTIONS: &str =
     "rvs_set_doorlock,rvs_set_air_conditioner,rvs_set_tailgate,rvs_exe_findme";
-const USER_AGENT: &str =
-    "VehicleWidgetExtension/6.9.0 (com.do1.WeiLaiApp.NIOVehicleWidget; build:2672) Alamofire/5.9.1";
 const JOURNEY_DETAIL_CONCURRENCY: usize = 4;
 
 #[derive(Clone)]
@@ -77,9 +71,10 @@ impl NioVehicleClient {
     }
 
     pub fn new(config: VehicleConfig) -> Result<Self, VehicleError> {
+        let user_agent = config.brand.vehicle_user_agent(&config.app_version);
         let client = Client::builder()
             .timeout(std::time::Duration::from_secs(20))
-            .user_agent(USER_AGENT)
+            .user_agent(user_agent)
             .build()
             .map_err(VehicleError::Request)?;
         Ok(Self { client, config })
@@ -87,8 +82,8 @@ impl NioVehicleClient {
 
     pub async fn status(&self) -> Result<Value, VehicleError> {
         let raw_url = format!(
-            "{STATUS_ORIGIN}/api/2/rvs/vehicle/{}/status",
-            self.config.vehicle_id
+            "{}/api/2/rvs/vehicle/{}/status",
+            self.config.brand.status_origin, self.config.vehicle_id
         );
         let mut url = Url::parse(&raw_url).map_err(|_| VehicleError::InvalidUrl)?;
         url.query_pairs_mut()
@@ -106,12 +101,18 @@ impl NioVehicleClient {
             .append_pair("app_ver", &self.config.app_version)
             .append_pair("region", &self.config.region);
         let bearer_token = self.config.current_bearer_token();
-        let url = sign_url(url, &bearer_token, Utc::now().timestamp());
+        let url = sign_url_with_salt(
+            url,
+            &bearer_token,
+            Utc::now().timestamp(),
+            &self.config.brand.signing_salt,
+        );
         self.get(url, &bearer_token, true).await
     }
 
     pub async fn widget_info(&self) -> Result<Value, VehicleError> {
-        let mut url = Url::parse(WIDGET_INFO_URL).map_err(|_| VehicleError::InvalidUrl)?;
+        let mut url = Url::parse(&self.config.brand.widget_info_url())
+            .map_err(|_| VehicleError::InvalidUrl)?;
         url.query_pairs_mut()
             .append_pair("app_id", &self.config.app_id)
             .append_pair("app_ver", &self.config.app_version)
@@ -122,7 +123,12 @@ impl NioVehicleClient {
             .append_pair("widget_size", "large")
             .append_pair("widget_functions", WIDGET_FUNCTIONS);
         let bearer_token = self.config.current_bearer_token();
-        let url = sign_url(url, &bearer_token, Utc::now().timestamp());
+        let url = sign_url_with_salt(
+            url,
+            &bearer_token,
+            Utc::now().timestamp(),
+            &self.config.brand.signing_salt,
+        );
         self.get(url, &bearer_token, false).await
     }
 
@@ -132,8 +138,8 @@ impl NioVehicleClient {
         query_time: Option<i64>,
     ) -> Result<JourneyPage, VehicleError> {
         let raw_url = format!(
-            "{STATUS_ORIGIN}/api/1/vehicle/{}/journey_merge/timing_journeys",
-            self.config.vehicle_id
+            "{}/api/1/vehicle/{}/journey_merge/timing_journeys",
+            self.config.brand.status_origin, self.config.vehicle_id
         );
         let mut url = Url::parse(&raw_url).map_err(|_| VehicleError::InvalidUrl)?;
         url.query_pairs_mut()
@@ -148,7 +154,12 @@ impl NioVehicleClient {
         url.query_pairs_mut()
             .append_pair("query_time", &query_time.to_string());
         let bearer_token = self.config.current_bearer_token();
-        let url = sign_url(url, &bearer_token, Utc::now().timestamp());
+        let url = sign_url_with_salt(
+            url,
+            &bearer_token,
+            Utc::now().timestamp(),
+            &self.config.brand.signing_salt,
+        );
         let payload = self.get(url, &bearer_token, false).await?;
         let page = trip_page_from_payload(payload)?;
         Ok(self.enrich_journey_details(page).await)
@@ -218,8 +229,8 @@ impl NioVehicleClient {
 
     async fn journey_details(&self, journey_id: &str) -> Result<JourneyDetails, VehicleError> {
         let raw_url = format!(
-            "{STATUS_ORIGIN}/api/1/vehicle/{}/journey_merge/{journey_id}",
-            self.config.vehicle_id
+            "{}/api/1/vehicle/{}/journey_merge/{journey_id}",
+            self.config.brand.status_origin, self.config.vehicle_id
         );
         let mut url = Url::parse(&raw_url).map_err(|_| VehicleError::InvalidUrl)?;
         url.query_pairs_mut()
@@ -232,7 +243,12 @@ impl NioVehicleClient {
             url.query_pairs_mut().append_pair("account_id", account_id);
         }
         let bearer_token = self.config.current_bearer_token();
-        let url = sign_url(url, &bearer_token, Utc::now().timestamp());
+        let url = sign_url_with_salt(
+            url,
+            &bearer_token,
+            Utc::now().timestamp(),
+            &self.config.brand.signing_salt,
+        );
         let payload = self.get(url, &bearer_token, false).await?;
         if payload.get("result_code").and_then(Value::as_str) != Some("success") {
             return Err(VehicleError::JourneyApi(
@@ -251,7 +267,8 @@ impl NioVehicleClient {
     /// Every car on the account. The App shows one; this backend keeps the one
     /// whose id matches `NIO_VEHICLE_ID`.
     pub async fn switch_cars(&self) -> Result<Vec<NioCar>, VehicleError> {
-        let mut url = Url::parse(SWITCH_CARS_URL).map_err(|_| VehicleError::InvalidUrl)?;
+        let mut url = Url::parse(&self.config.brand.switch_cars_url())
+            .map_err(|_| VehicleError::InvalidUrl)?;
         url.query_pairs_mut()
             .append_pair("app_id", &self.config.app_id)
             .append_pair("app_ver", &self.config.app_version)
@@ -259,7 +276,12 @@ impl NioVehicleClient {
             .append_pair("lang", &self.config.language)
             .append_pair("device_id", &self.config.device_id);
         let bearer_token = self.config.current_bearer_token();
-        let url = sign_url(url, &bearer_token, Utc::now().timestamp());
+        let url = sign_url_with_salt(
+            url,
+            &bearer_token,
+            Utc::now().timestamp(),
+            &self.config.brand.signing_salt,
+        );
         let payload = self.get(url, &bearer_token, false).await?;
         switch_cars_from_payload(payload)
     }
@@ -923,7 +945,17 @@ pub fn charging_state(payload: &Value) -> Option<bool> {
     value_as_i64(status.get("soc_status")?.get("charge_state")?).map(|state| state == 1)
 }
 
-pub(crate) fn sign_url(mut url: Url, bearer_token: &str, timestamp: i64) -> Url {
+#[cfg(test)]
+pub(crate) fn sign_url(url: Url, bearer_token: &str, timestamp: i64) -> Url {
+    sign_url_with_salt(url, bearer_token, timestamp, crate::brand::NIO_SIGNING_SALT)
+}
+
+pub(crate) fn sign_url_with_salt(
+    mut url: Url,
+    bearer_token: &str,
+    timestamp: i64,
+    signing_salt: &str,
+) -> Url {
     let mut pairs = url
         .query_pairs()
         .filter(|(name, _)| {
@@ -944,7 +976,7 @@ pub(crate) fn sign_url(mut url: Url, bearer_token: &str, timestamp: i64) -> Url 
         "GET{}?{}{}Bearer {}",
         url.path(),
         canonical_query,
-        SIGNING_SALT,
+        signing_salt,
         bearer_token
     );
     let sign = format!("{:x}", Md5::digest(sign_text.as_bytes()));

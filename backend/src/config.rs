@@ -8,6 +8,8 @@ use std::{
 
 use thiserror::Error;
 
+use crate::brand::BrandProfile;
+
 /// Shared, thread-safe NIO Bearer Token holder so a successful SMS login can
 /// hot-update all running clients and background tasks without restarting.
 #[derive(Clone)]
@@ -78,6 +80,7 @@ pub struct Config {
     pub login_profile: Option<crate::nio_login::LoginProfile>,
     pub service_orders: Option<ServiceOrderConfig>,
     pub apns: Option<ApnsConfig>,
+    pub brand: BrandProfile,
 }
 
 #[derive(Clone)]
@@ -95,6 +98,7 @@ pub struct StationConfig {
     pub name: String,
     pub url: String,
     pub headers: HashMap<String, String>,
+    pub brand: BrandProfile,
 }
 
 #[derive(Clone)]
@@ -108,6 +112,7 @@ pub struct VehicleConfig {
     pub region: String,
     pub language: String,
     pub vin_code: Option<String>,
+    pub brand: BrandProfile,
 }
 
 impl VehicleConfig {
@@ -130,6 +135,7 @@ pub struct VehicleLoginSeed {
     pub region: String,
     pub language: String,
     pub vin_code: Option<String>,
+    pub brand: BrandProfile,
 }
 
 impl VehicleLoginSeed {
@@ -144,6 +150,7 @@ impl VehicleLoginSeed {
             region: self.region.clone(),
             language: self.language.clone(),
             vin_code: self.vin_code.clone(),
+            brand: self.brand.clone(),
         }
     }
 }
@@ -161,6 +168,7 @@ pub struct ServiceOrderConfig {
 pub struct StationTemplateConfig {
     pub url_template: String,
     pub headers: HashMap<String, String>,
+    pub brand: BrandProfile,
 }
 
 #[derive(Debug, Error)]
@@ -208,6 +216,7 @@ impl Config {
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty())
         };
+        let brand = BrandProfile::from_lookup(&non_empty)?;
         let bind_addr = get("BIND_ADDR")
             .unwrap_or_else(|| "127.0.0.1:8080".to_owned())
             .parse::<SocketAddr>()
@@ -318,18 +327,25 @@ impl Config {
                         .unwrap_or_else(|| "Configured station".to_owned()),
                     url,
                     headers,
+                    brand: brand.clone(),
                 })
             }
             _ => return Err(ConfigError::PartialStation),
         };
 
+        let resolved_app_id = if non_empty("NIO_DEVICE_ID").is_some() {
+            Some(resolve_app_id(&brand, &non_empty)?)
+        } else {
+            None
+        };
         let login_profile =
             non_empty("NIO_DEVICE_ID").map(|device_id| crate::nio_login::LoginProfile {
-                app_id: non_empty("NIO_APP_ID").unwrap_or_else(|| "10002".to_owned()),
+                app_id: resolved_app_id.clone().expect("resolved app_id"),
                 region: non_empty("NIO_REGION").unwrap_or_else(|| "cn".to_owned()),
                 lang: non_empty("NIO_LANGUAGE").unwrap_or_else(|| "zh-CN".to_owned()),
                 app_ver: non_empty("NIO_APP_VERSION").unwrap_or_else(|| "6.9.0".to_owned()),
                 device_id: device_id.to_ascii_lowercase(),
+                brand: brand.clone(),
             });
         if let Some(profile) = &login_profile
             && (profile.device_id.len() != 32
@@ -358,12 +374,13 @@ impl Config {
                         account_id: non_empty("NIO_ACCOUNT_ID"),
                         vehicle_id,
                         device_id,
-                        app_id: non_empty("NIO_APP_ID").unwrap_or_else(|| "10002".to_owned()),
+                        app_id: resolved_app_id.clone().expect("resolved app_id"),
                         app_version: non_empty("NIO_APP_VERSION")
                             .unwrap_or_else(|| "6.9.0".to_owned()),
                         region: non_empty("NIO_REGION").unwrap_or_else(|| "cn".to_owned()),
                         language: non_empty("NIO_LANGUAGE").unwrap_or_else(|| "zh-CN".to_owned()),
                         vin_code: non_empty("NIO_VEHICLE_VIN"),
+                        brand: brand.clone(),
                     }),
                 )
             }
@@ -376,12 +393,13 @@ impl Config {
                         account_id: non_empty("NIO_ACCOUNT_ID"),
                         vehicle_id,
                         device_id,
-                        app_id: non_empty("NIO_APP_ID").unwrap_or_else(|| "10002".to_owned()),
+                        app_id: resolved_app_id.expect("resolved app_id"),
                         app_version: non_empty("NIO_APP_VERSION")
                             .unwrap_or_else(|| "6.9.0".to_owned()),
                         region: non_empty("NIO_REGION").unwrap_or_else(|| "cn".to_owned()),
                         language: non_empty("NIO_LANGUAGE").unwrap_or_else(|| "zh-CN".to_owned()),
                         vin_code: non_empty("NIO_VEHICLE_VIN"),
+                        brand: brand.clone(),
                     }),
                     None,
                 )
@@ -402,7 +420,7 @@ impl Config {
             non_empty("SERVICE_ORDER_HEADERS_JSON").or_else(|| non_empty("NIO_CHANGE_API_HEADERS"));
         let service_order_cookie =
             non_empty("SERVICE_ORDER_COOKIE").or_else(|| non_empty("NIO_CHANGE_COOKIE"));
-        let station_template = station_template_from_env(vehicle.as_ref(), &non_empty)?;
+        let station_template = station_template_from_env(vehicle.as_ref(), &brand, &non_empty)?;
         let service_orders = match service_order_url {
             Some(url) => {
                 if !url.starts_with("https://") {
@@ -479,8 +497,28 @@ impl Config {
             login_profile,
             service_orders,
             apns,
+            brand,
         })
     }
+}
+
+fn resolve_app_id(
+    brand: &BrandProfile,
+    non_empty: &impl Fn(&str) -> Option<String>,
+) -> Result<String, ConfigError> {
+    if let Some(app_id) = non_empty("NIO_APP_ID") {
+        return Ok(app_id);
+    }
+    if let Some(default) = brand.default_app_id() {
+        return Ok(default.to_owned());
+    }
+    Err(ConfigError::Invalid {
+        name: "NIO_APP_ID",
+        message: format!(
+            "NIO_APP_ID is required when NIO_BRAND={}",
+            brand.brand.as_str()
+        ),
+    })
 }
 
 fn apns_from_env(
@@ -552,6 +590,7 @@ fn apns_from_env(
 
 fn station_template_from_env(
     vehicle: Option<&VehicleConfig>,
+    brand: &BrandProfile,
     non_empty: &impl Fn(&str) -> Option<String>,
 ) -> Result<Option<StationTemplateConfig>, ConfigError> {
     let template = non_empty("STATION_URL_TEMPLATE");
@@ -616,6 +655,7 @@ fn station_template_from_env(
     Ok(Some(StationTemplateConfig {
         url_template,
         headers,
+        brand: brand.clone(),
     }))
 }
 
@@ -760,5 +800,55 @@ mod tests {
         assert!(rendered.contains("APNS_PRIVATE_KEY_P8/APNS_PRIVATE_KEY_PATH"));
         assert!(!rendered.contains("A8686RABF4"));
         assert!(!rendered.contains("W6UG5S6A4S"));
+    }
+
+    #[test]
+    fn default_config_preserves_nio_brand_and_app_id() {
+        let device_id = "0123456789abcdef0123456789abcdef";
+        let mut overrides = HashMap::new();
+        overrides.insert("NIO_DEVICE_ID".to_owned(), device_id.to_owned());
+        let config = Config::from_overrides(&overrides, false).unwrap();
+        assert_eq!(config.brand.brand, crate::brand::Brand::Nio);
+        assert_eq!(config.login_profile.unwrap().app_id, "10002");
+    }
+
+    #[test]
+    fn onvo_config_requires_explicit_app_id_and_salt_and_populates_profile() {
+        let device_id = "0123456789abcdef0123456789abcdef";
+        let mut missing_app_id = HashMap::new();
+        missing_app_id.insert("NIO_BRAND".to_owned(), "onvo".to_owned());
+        missing_app_id.insert("NIO_SIGNING_SALT".to_owned(), "onvo-salt".to_owned());
+        missing_app_id.insert("NIO_DEVICE_ID".to_owned(), device_id.to_owned());
+        assert!(matches!(
+            Config::from_overrides(&missing_app_id, false),
+            Err(ConfigError::Invalid {
+                name: "NIO_APP_ID",
+                ..
+            })
+        ));
+
+        let mut missing_salt = HashMap::new();
+        missing_salt.insert("NIO_BRAND".to_owned(), "onvo".to_owned());
+        missing_salt.insert("NIO_APP_ID".to_owned(), "20001".to_owned());
+        missing_salt.insert("NIO_DEVICE_ID".to_owned(), device_id.to_owned());
+        assert!(matches!(
+            Config::from_overrides(&missing_salt, false),
+            Err(ConfigError::Invalid {
+                name: "NIO_SIGNING_SALT",
+                ..
+            })
+        ));
+
+        let mut valid = missing_app_id;
+        valid.insert("NIO_APP_ID".to_owned(), "20001".to_owned());
+        valid.insert("NIO_VEHICLE_ID".to_owned(), "veh-l90".to_owned());
+        valid.insert("NIO_BEARER_TOKEN".to_owned(), "onvo-token".to_owned());
+        let config = Config::from_overrides(&valid, false).unwrap();
+        assert_eq!(config.brand.brand, crate::brand::Brand::Onvo);
+        assert_eq!(config.brand.app_origin, "https://app-alps.nio.com");
+        assert_eq!(config.brand.status_origin, "https://icar.onvo.cn");
+        let vehicle = config.vehicle.unwrap();
+        assert_eq!(vehicle.app_id, "20001");
+        assert_eq!(vehicle.brand.signing_salt, "onvo-salt");
     }
 }

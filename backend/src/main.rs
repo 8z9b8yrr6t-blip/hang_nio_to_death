@@ -1,5 +1,6 @@
 mod analytics;
 mod api;
+mod brand;
 mod certificate_issuance;
 mod config;
 mod daily_checkin;
@@ -268,6 +269,11 @@ async fn build_state(
     tenant_persistence: Option<Arc<tenant_config::TenantPersistence>>,
     route_prefix: &str,
 ) -> Result<AppState, Box<dyn std::error::Error>> {
+    tracing::debug!(
+        brand = config.brand.brand.as_str(),
+        is_default,
+        "building backend state"
+    );
     let provider = config
         .station
         .clone()
@@ -483,6 +489,7 @@ async fn backfill_station_rows(
         name: "Coordinate backfill".to_owned(),
         url: template.url_template.clone(),
         headers: template.headers.clone(),
+        brand: template.brand.clone(),
     }) {
         Ok(provider) => provider,
         Err(error) => {

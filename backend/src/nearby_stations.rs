@@ -12,14 +12,12 @@ use serde_json::{Value, json};
 use url::Url;
 
 use crate::{
+    brand::BrandProfile,
     config::VehicleConfig,
-    provider::decrypt_payload,
+    provider::decrypt_payload_with,
     route_estimate::{straight_line_km, valid_coordinate},
 };
 
-const APP_ORIGIN: &str = "https://app.nio.com";
-const AROUND_PATH: &str = "/app/api/pe/map/resources/v1/scene/around/recall";
-const SIGNING_SALT: &str = "2bc9b00fdcf8f7ded6d77afdd7077e79";
 const CAPTURED_ZOOM_LEVEL: u8 = 14;
 const CAPTURED_SCREEN_RATIO: f64 = 1.4586666666666666;
 
@@ -69,7 +67,11 @@ pub struct NearbyStationResult {
 
 impl NioNearbyStationClient {
     pub fn new(profile: VehicleConfig) -> Result<Self, NearbyError> {
-        let model_type = env::var("NIO_SWAP_MODEL_TYPE").unwrap_or_else(|_| "ET5T".to_owned());
+        let model_type = env::var("NIO_SWAP_MODEL_TYPE")
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| profile.brand.default_model_type.clone());
         if model_type.is_empty()
             || model_type.len() > 40
             || !model_type
@@ -78,10 +80,11 @@ impl NioNearbyStationClient {
         {
             return Err(NearbyError::InvalidModel);
         }
+        let user_agent = profile.brand.app_user_agent(&profile.app_version);
         let http = Client::builder()
             .timeout(Duration::from_secs(20))
             .redirect(Policy::none())
-            .user_agent(format!("NextevCar/{}", profile.app_version))
+            .user_agent(user_agent)
             .build()
             .map_err(|error| NearbyError::Request(error.without_url()))?;
         Ok(Self {
@@ -116,7 +119,7 @@ impl NioNearbyStationClient {
             ("scene_info".to_owned(), "auto".to_owned()),
         ];
         let bearer_token = self.profile.current_bearer_token();
-        let url = signed_url(&query, &body, &bearer_token)?;
+        let url = signed_url(&self.profile.brand, &query, &body, &bearer_token)?;
         let response = self
             .http
             .post(url)
@@ -148,7 +151,12 @@ impl NioNearbyStationClient {
                     .get("data")
                     .and_then(Value::as_str)
                     .ok_or(NearbyError::InvalidResponse)?;
-                let plain = decrypt_payload(encoded).map_err(|_| NearbyError::InvalidResponse)?;
+                let plain = decrypt_payload_with(
+                    encoded,
+                    &self.profile.brand.response_aes_key,
+                    &self.profile.brand.response_aes_iv,
+                )
+                .map_err(|_| NearbyError::InvalidResponse)?;
                 serde_json::from_slice(&plain).map_err(|_| NearbyError::InvalidResponse)?
             }
             Some(0) | None => envelope
@@ -183,6 +191,7 @@ fn request_body(profile: &VehicleConfig, model_type: &str, latitude: f64, longit
 }
 
 fn signed_url(
+    brand: &BrandProfile,
     query: &[(String, String)],
     body: &str,
     bearer_token: &str,
@@ -197,13 +206,14 @@ fn signed_url(
     canonical.push(format!("jsonBody={body}"));
     canonical.sort();
     let material = format!(
-        "POST{AROUND_PATH}?{}{}Bearer {bearer_token}",
+        "POST{}?{}{}Bearer {bearer_token}",
+        brand.nearby_around_path,
         canonical.join("&"),
-        SIGNING_SALT
+        brand.signing_salt
     );
     let signature = format!("{:x}", Md5::digest(material.as_bytes()));
-    let mut url = Url::parse(APP_ORIGIN).map_err(|_| NearbyError::InvalidUrl)?;
-    url.set_path(AROUND_PATH);
+    let mut url = Url::parse(&brand.app_origin).map_err(|_| NearbyError::InvalidUrl)?;
+    url.set_path(&brand.nearby_around_path);
     url.query_pairs_mut()
         .extend_pairs(query.iter().map(|(name, value)| (name, value)))
         .append_pair("sign", &signature);

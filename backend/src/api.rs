@@ -1067,6 +1067,7 @@ async fn create_swap_order(
                 name: "Station request template".to_owned(),
                 url: template.url_template.clone(),
                 headers: template.headers.clone(),
+                brand: template.brand.clone(),
             })
         })
         .await?;
@@ -1499,6 +1500,7 @@ async fn station_live(state: &AppState, station_id: String) -> Result<StationLiv
                 name: "Station request template".to_owned(),
                 url: template.url_template.clone(),
                 headers: template.headers.clone(),
+                brand: template.brand.clone(),
             })
         })
         .await?;
@@ -2162,6 +2164,7 @@ mod tests {
             region: "cn".into(),
             language: "zh-CN".into(),
             vin_code: None,
+            brand: crate::brand::BrandProfile::nio(),
         })
         .unwrap();
         let (trigger, mut receiver) = tokio::sync::mpsc::channel(1);
@@ -2703,6 +2706,7 @@ mod tests {
             region: "cn".to_owned(),
             language: "zh".to_owned(),
             vin_code: None,
+            brand: crate::brand::BrandProfile::nio(),
         };
         let initial_config = seed.to_vehicle_config("old-token");
         let existing_client = NioVehicleClient::new(initial_config.clone()).unwrap();
