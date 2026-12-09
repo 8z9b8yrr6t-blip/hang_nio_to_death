@@ -1,15 +1,17 @@
 package com.shuto.happyvalley.niopowerswapassist.core.domain
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import java.net.URLEncoder
 
 object ExternalNavigation {
 
     /**
      * Opens Amap directly if installed (using GCJ-02 converted from backend WGS-84),
-     * falling back gracefully to standard Android `geo:` intent chooser.
+     * falling back through Baidu, Tencent, standard `geo:`, and Amap Web fallback.
      */
     fun openExternalMap(
         context: Context,
@@ -19,31 +21,87 @@ object ExternalNavigation {
         startNavigation: Boolean = false
     ) {
         val gcj = CoordTransform.wgs84ToGcj02(wgsLat, wgsLon)
-        val encodedLabel = Uri.encode(label.ifBlank { "目的地" })
-        val amapUri = if (startNavigation) {
-            Uri.parse("androidamap://navi?sourceApplication=NioAssist&poiname=$encodedLabel&lat=${gcj.latitude}&lon=${gcj.longitude}&dev=0&style=2")
-        } else {
-            Uri.parse("androidamap://viewMap?sourceApplication=NioAssist&poiname=$encodedLabel&lat=${gcj.latitude}&lon=${gcj.longitude}&dev=0")
-        }
-        val amapIntent = Intent(Intent.ACTION_VIEW, amapUri).apply {
-            setPackage("com.autonavi.minimap")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (amapIntent.resolveActivity(context.packageManager) != null) {
-            context.startActivity(amapIntent)
-            return
+
+        val candidates = listOf(
+            Intent(Intent.ACTION_VIEW, Uri.parse(buildAmapUriString(gcj, label, startNavigation))).apply {
+                setPackage("com.autonavi.minimap")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent(Intent.ACTION_VIEW, Uri.parse(buildBaiduUriString(gcj, label, startNavigation))).apply {
+                setPackage("com.baidu.BaiduMap")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent(Intent.ACTION_VIEW, Uri.parse(buildTencentUriString(gcj, label, startNavigation))).apply {
+                setPackage("com.tencent.map")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent(Intent.ACTION_VIEW, Uri.parse(buildGeoUriString(gcj, label))).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent(Intent.ACTION_VIEW, Uri.parse(buildAmapWebFallbackUrl(gcj, label))).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+
+        for (intent in candidates) {
+            if (tryStartActivity(context, intent)) {
+                return
+            }
         }
 
-        val geoUri = Uri.parse("geo:${gcj.latitude},${gcj.longitude}?q=${gcj.latitude},${gcj.longitude}($encodedLabel)")
-        val geoIntent = Intent(Intent.ACTION_VIEW, geoUri).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (geoIntent.resolveActivity(context.packageManager) != null) {
-            context.startActivity(Intent.createChooser(geoIntent, "选择地图应用").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
+        Toast.makeText(context, "未检测到可用的地图或导航应用", Toast.LENGTH_SHORT).show()
+    }
+
+    internal fun buildAmapUriString(gcj: LatLon, label: String, startNavigation: Boolean): String {
+        val encodedLabel = encodeParam(label)
+        return if (startNavigation) {
+            "androidamap://navi?sourceApplication=NioAssist&poiname=$encodedLabel&lat=${gcj.latitude}&lon=${gcj.longitude}&dev=0&style=2"
         } else {
-            Toast.makeText(context, "未检测到可用的地图或导航应用", Toast.LENGTH_SHORT).show()
+            "androidamap://viewMap?sourceApplication=NioAssist&poiname=$encodedLabel&lat=${gcj.latitude}&lon=${gcj.longitude}&dev=0"
+        }
+    }
+
+    internal fun buildBaiduUriString(gcj: LatLon, label: String, startNavigation: Boolean): String {
+        val encodedLabel = encodeParam(label)
+        return if (startNavigation) {
+            "baidumap://map/direction?destination=latlng:${gcj.latitude},${gcj.longitude}|name:$encodedLabel&coord_type=gcj02&mode=driving&src=NioAssist"
+        } else {
+            "baidumap://map/marker?location=${gcj.latitude},${gcj.longitude}&title=$encodedLabel&coord_type=gcj02&src=NioAssist"
+        }
+    }
+
+    internal fun buildTencentUriString(gcj: LatLon, label: String, startNavigation: Boolean): String {
+        val encodedLabel = encodeParam(label)
+        return if (startNavigation) {
+            "qqmap://map/routeplan?type=drive&to=$encodedLabel&tocoord=${gcj.latitude},${gcj.longitude}&referer=NioAssist"
+        } else {
+            "qqmap://map/marker?marker=coord:${gcj.latitude},${gcj.longitude};title:$encodedLabel&referer=NioAssist"
+        }
+    }
+
+    internal fun buildGeoUriString(gcj: LatLon, label: String): String {
+        val encodedLabel = encodeParam(label)
+        return "geo:${gcj.latitude},${gcj.longitude}?q=${gcj.latitude},${gcj.longitude}($encodedLabel)"
+    }
+
+    internal fun buildAmapWebFallbackUrl(gcj: LatLon, label: String): String {
+        val encodedLabel = encodeParam(label)
+        return "https://uri.amap.com/marker?position=${gcj.longitude},${gcj.latitude}&name=$encodedLabel&coordinate=gaode&callnative=1"
+    }
+
+    private fun encodeParam(label: String): String {
+        val normalized = label.ifBlank { "目的地" }
+        return URLEncoder.encode(normalized, "UTF-8").replace("+", "%20")
+    }
+
+    private fun tryStartActivity(context: Context, intent: Intent): Boolean {
+        return try {
+            context.startActivity(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
         }
     }
 }

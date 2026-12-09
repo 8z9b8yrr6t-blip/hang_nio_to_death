@@ -75,7 +75,17 @@ fun SwapsListScreen(
             if (state.swaps.isEmpty() && !state.isLoadingSwaps) {
                 item {
                     NioCard {
-                        Text("暂无换电账单记录", color = tokens.textSecondary)
+                        Text(
+                            text = "暂无换电账单记录",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = tokens.textPrimary
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "近 30 天如未换电，或后端尚未配置历史订单同步（SERVICE_ORDER_URL）时列表为空；后续产生换电后会自动记录。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.textSecondary
+                        )
                     }
                 }
             } else {

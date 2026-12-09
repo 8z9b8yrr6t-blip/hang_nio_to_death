@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shuto.happyvalley.niopowerswapassist.core.designsystem.LocalNioTokens
@@ -179,22 +180,24 @@ fun InsightsScreen(
                         Button(
                             onClick = { showConfirmCheckIn = true },
                             enabled = !state.isCheckingIn,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Outlined.EventAvailable, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (state.isCheckingIn) "签到中…" else "今日签到")
+                            Text(if (state.isCheckingIn) "签到中…" else "今日签到", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
                             onClick = {
                                 showCouponsSheet = true
                                 viewModel.loadCoupons()
                             },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Outlined.ConfirmationNumber, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("可用优惠券")
+                            Text("可用优惠券", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

@@ -50,6 +50,7 @@ data class RouteUiState(
     val isSearchingPoi: Boolean = false,
     val favoritePois: List<SavedPoiEntity> = emptyList(),
     val savedStations: List<SwapStation> = emptyList(),
+    val isEndpointUnsupported: Boolean = false,
     val errorMessage: String? = null
 ) {
     val canPlanOrSend: Boolean get() = destination != null && isConfigured
@@ -100,10 +101,18 @@ class RouteViewModel(
         viewModelScope.launch {
             local.update { it.copy(isLoadingSwitch = true, errorMessage = null) }
             runCatching { repository.getSendRouteSwitch() }
-                .onSuccess { sw -> local.update { it.copy(isLoadingSwitch = false, switchOutcome = sw) } }
+                .onSuccess { sw ->
+                    local.update { it.copy(isLoadingSwitch = false, isEndpointUnsupported = false, switchOutcome = sw) }
+                }
                 .onFailure { err ->
-                    local.update {
-                        it.copy(isLoadingSwitch = false, errorMessage = err.message ?: "读取发车机开关失败")
+                    if (isUnsupportedRoute404(err)) {
+                        local.update {
+                            it.copy(isLoadingSwitch = false, isEndpointUnsupported = true, errorMessage = null)
+                        }
+                    } else {
+                        local.update {
+                            it.copy(isLoadingSwitch = false, errorMessage = err.message ?: "读取发车机开关失败")
+                        }
                     }
                 }
         }
@@ -191,7 +200,17 @@ class RouteViewModel(
                     }
                 }
                 .onFailure { err ->
-                    local.update { it.copy(isPlanning = false, errorMessage = err.message ?: "路线规划失败") }
+                    if (isUnsupportedRoute404(err)) {
+                        local.update {
+                            it.copy(
+                                isPlanning = false,
+                                isEndpointUnsupported = true,
+                                errorMessage = "当前车辆平台暂未适配发车机规划/发送接口（上游返回 HTTP 404）"
+                            )
+                        }
+                    } else {
+                        local.update { it.copy(isPlanning = false, errorMessage = err.message ?: "路线规划失败") }
+                    }
                 }
         }
     }
@@ -221,7 +240,17 @@ class RouteViewModel(
             runCatching { repository.sendRoute(input) }
                 .onSuccess { outcome -> applySendOutcome(outcome) }
                 .onFailure { err ->
-                    local.update { it.copy(isSending = false, errorMessage = err.message ?: "发送车机失败") }
+                    if (isUnsupportedRoute404(err)) {
+                        local.update {
+                            it.copy(
+                                isSending = false,
+                                isEndpointUnsupported = true,
+                                errorMessage = "当前车辆平台暂未适配发车机规划/发送接口（上游返回 HTTP 404）"
+                            )
+                        }
+                    } else {
+                        local.update { it.copy(isSending = false, errorMessage = err.message ?: "发送车机失败") }
+                    }
                 }
         }
     }
@@ -240,6 +269,9 @@ class RouteViewModel(
     }
 
     fun dismissPopup() = local.update { it.copy(activePopup = null, confirmationToken = null) }
+
+    private fun isUnsupportedRoute404(err: Throwable): Boolean =
+        (err.message ?: "").contains("404", ignoreCase = true)
 
     fun saveFavorite(poi: SendRoutePoiInput) {
         viewModelScope.launch {

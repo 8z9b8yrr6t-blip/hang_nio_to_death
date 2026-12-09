@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shuto.happyvalley.niopowerswapassist.core.designsystem.ClassicPalette
@@ -172,19 +173,21 @@ fun StationScreen(
                 ) {
                     OutlinedButton(
                         onClick = { showPickerSheet = true },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("切换 / 搜索站点")
+                        Text("切换 / 搜索站点", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     OutlinedButton(
                         onClick = viewModel::switchToNearest,
-                        enabled = state.isUsingSelectedStation || state.station == null
+                        enabled = state.isUsingSelectedStation || state.station == null,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                     ) {
                         Icon(Icons.Outlined.NearMe, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("最近站")
+                        Text("最近站", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -372,20 +375,22 @@ private fun StationHeaderCard(
             OutlinedButton(
                 onClick = onEstimateEnergy,
                 enabled = !isEstimating,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 Icon(Icons.Outlined.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(if (isEstimating) "计算中…" else "估算抵达电耗")
+                Text(if (isEstimating) "计算中…" else "估算抵达电耗", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (canOrder) {
                 Button(
                     onClick = onOrderClick,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Outlined.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("一键换电下单")
+                    Text("一键换电下单", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -537,19 +542,24 @@ private fun StationPickerSheetContent(
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                Button(onClick = onSelectNearest, modifier = Modifier.weight(1f)) {
+                Button(
+                    onClick = onSelectNearest,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
                     Icon(Icons.Outlined.NearMe, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("自动匹配最近站")
+                    Text("自动匹配最近站", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 OutlinedButton(
                     onClick = onLoadNearby,
                     enabled = !state.isLoadingNearby,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Outlined.LocationOn, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (state.isLoadingNearby) "检索中…" else "车旁周边站")
+                    Text(if (state.isLoadingNearby) "检索中…" else "车旁周边站", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

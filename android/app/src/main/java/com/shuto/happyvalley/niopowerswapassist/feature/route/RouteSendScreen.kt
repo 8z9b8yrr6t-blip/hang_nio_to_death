@@ -49,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shuto.happyvalley.niopowerswapassist.core.designsystem.LocalNioTokens
@@ -133,6 +134,18 @@ fun RouteSendScreen(
                 }
             }
             return@LazyColumn
+        }
+
+        if (state.isEndpointUnsupported) {
+            item {
+                NioCard(backgroundColor = tokens.amber.copy(alpha = 0.12f)) {
+                    Text(
+                        text = "当前账号/车型暂不支持「规划发车机」接口（上游返回 HTTP 404）。蔚来主线车型可用，乐道平台发车机路由待后续实测适配。",
+                        color = tokens.amber,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
         }
 
         if (!state.errorMessage.isNullOrBlank()) {
@@ -260,20 +273,22 @@ fun RouteSendScreen(
                     OutlinedButton(
                         onClick = { activePickerRole = RoutePointRole.WAYPOINT },
                         enabled = state.waypoints.size < 5,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Outlined.AddLocationAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("添加途经点")
+                        Text("添加途经点", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     OutlinedButton(
                         onClick = viewModel::planNow,
                         enabled = state.canPlanOrSend && !state.isPlanning,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Outlined.Route, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(if (state.isPlanning) "规划中…" else "重新规划")
+                        Text(if (state.isPlanning) "规划中…" else "重新规划", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
 
