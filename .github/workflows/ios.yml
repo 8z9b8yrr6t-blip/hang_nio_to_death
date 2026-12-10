@@ -40,29 +40,32 @@ jobs:
       # main app. xcodebuild usually auto-creates one; if it does not, create a
       # shared scheme explicitly via the xcodeproj gem (bundled with CocoaPods).
       - name: Ensure main app scheme exists
+        # NOTE: the RUBY heredoc terminator below MUST start at column zero
+        # inside the rendered shell script (indentation inside YAML is
+        # relative, so heredoc lines share the step's base indentation).
         run: |
           set -euo pipefail
           if xcodebuild -list -workspace NIOPowerSwapAssist.xcworkspace | grep -qE "^[[:space:]]+NIOPowerSwapAssist[[:space:]]*$"; then
             echo "Main app scheme already available."
           else
             echo "Main app scheme missing, creating a shared one..."
-            ruby <<'RUBY'
-              begin
-                require 'xcodeproj'
-                project_path = 'NIOPowerSwapAssist.xcodeproj'
-                project = Xcodeproj::Project.open(project_path)
-                target = project.targets.find { |t| t.name == 'NIOPowerSwapAssist' }
-                abort 'NIOPowerSwapAssist target not found' unless target
-                scheme = Xcodeproj::XCScheme.new
-                scheme.add_build_target(target)
-                scheme.set_launch_target(target)
-                scheme.save_as(project_path, 'NIOPowerSwapAssist', true)
-                puts 'Shared scheme created.'
-              rescue => e
-                warn "Scheme creation failed: #{e.message}"
-                warn 'Falling back to xcodebuild scheme auto-creation.'
-              end
-            RUBY
+          ruby <<'RUBY'
+          begin
+            require 'xcodeproj'
+            project_path = 'NIOPowerSwapAssist.xcodeproj'
+            project = Xcodeproj::Project.open(project_path)
+            target = project.targets.find { |t| t.name == 'NIOPowerSwapAssist' }
+            abort 'NIOPowerSwapAssist target not found' unless target
+            scheme = Xcodeproj::XCScheme.new
+            scheme.add_build_target(target)
+            scheme.set_launch_target(target)
+            scheme.save_as(project_path, 'NIOPowerSwapAssist', true)
+            puts 'Shared scheme created.'
+          rescue => e
+            warn "Scheme creation failed: #{e.message}"
+            warn 'Falling back to xcodebuild scheme auto-creation.'
+          end
+          RUBY
           fi
           xcodebuild -list -workspace NIOPowerSwapAssist.xcworkspace
 
