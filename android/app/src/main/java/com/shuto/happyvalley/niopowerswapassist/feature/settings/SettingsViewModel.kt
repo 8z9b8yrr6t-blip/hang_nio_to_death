@@ -12,6 +12,7 @@ import com.shuto.happyvalley.niopowerswapassist.core.designsystem.ThemeMode
 import com.shuto.happyvalley.niopowerswapassist.core.network.BackendEventStreamStatus
 import com.shuto.happyvalley.niopowerswapassist.core.network.ServiceStatus
 import com.shuto.happyvalley.niopowerswapassist.core.security.BackendConfig
+import com.shuto.happyvalley.niopowerswapassist.core.security.UserPreferences
 import com.shuto.happyvalley.niopowerswapassist.data.AppRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -59,8 +60,15 @@ class SettingsViewModel(
         repository.configStore.preferencesFlow,
         repository.sseStatus,
         repository.sseLastEventName,
-        repository.sseLastEventId
-    ) { form, prefs, sseStatus, sseName, sseId ->
+        repository.sseLastEventId,
+        repository.sseLastError
+    ) { values ->
+        val form = values[0] as SettingsUiState
+        val prefs = values[1] as UserPreferences
+        val sseStatus = values[2] as BackendEventStreamStatus
+        val sseName = values[3] as? String
+        val sseId = values[4] as? String
+        val sseError = values[5] as? String
         form.copy(
             designStyle = prefs.designStyle,
             themeMode = prefs.themeMode,
@@ -68,7 +76,7 @@ class SettingsViewModel(
             sseStatus = sseStatus,
             sseLastEventName = sseName,
             sseLastEventId = sseId,
-            sseLastError = repository.sseLastError.value
+            sseLastError = sseError
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
 
@@ -155,22 +163,44 @@ class SettingsViewModel(
     }
 
     fun triggerManualPoll() {
+        val hasFixedStationPoller = formState.value.serviceStatus?.stationConfigured == true
         viewModelScope.launch {
             formState.update { it.copy(isPolling = true, errorMessage = null, pollResultMessage = null) }
-            runCatching { repository.triggerPoll() }
-                .onSuccess { outcome ->
+            if (hasFixedStationPoller) {
+                runCatching { repository.triggerPoll() }
+                    .onSuccess { outcome ->
+                        formState.update {
+                            it.copy(
+                                isPolling = false,
+                                pollResultMessage = "${outcome.outcome}: ${outcome.message}"
+                            )
+                        }
+                    }
+                    .onFailure { err ->
+                        formState.update {
+                            it.copy(isPolling = false, errorMessage = err.message ?: "手动轮询失败")
+                        }
+                    }
+            } else {
+                runCatching {
+                    repository.refreshVehicleAndOrders()
+                    runCatching { repository.refreshCurrentStation() }
+                    repository.testConnection()
+                }.onSuccess { (health, status) ->
                     formState.update {
                         it.copy(
                             isPolling = false,
-                            pollResultMessage = "${outcome.outcome}: ${outcome.message}"
+                            healthResult = health,
+                            serviceStatus = status,
+                            pollResultMessage = "已同步最新车况与换电站实时状态"
                         )
                     }
-                }
-                .onFailure { err ->
+                }.onFailure { err ->
                     formState.update {
-                        it.copy(isPolling = false, errorMessage = err.message ?: "手动轮询失败")
+                        it.copy(isPolling = false, errorMessage = err.message ?: "实时同步失败")
                     }
                 }
+            }
         }
     }
 

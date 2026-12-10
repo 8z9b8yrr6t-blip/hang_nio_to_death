@@ -21,8 +21,8 @@ android {
         applicationId = "com.shuto.happyvalley.niopowerswapassist"
         minSdk = 26
         targetSdk = 36
-        versionCode = ciRunNumber?.let { 100 + it } ?: 3
-        versionName = "1.0.2"
+        versionCode = ciRunNumber?.let { 100 + it } ?: 4
+        versionName = "1.0.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

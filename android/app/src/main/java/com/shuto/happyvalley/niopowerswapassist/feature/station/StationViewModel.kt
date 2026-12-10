@@ -6,12 +6,17 @@ import androidx.lifecycle.viewModelScope
 import com.shuto.happyvalley.niopowerswapassist.core.domain.BatteryReadinessMapper
 import com.shuto.happyvalley.niopowerswapassist.core.domain.BatterySlotModel
 import com.shuto.happyvalley.niopowerswapassist.core.domain.BatterySlotStatus
+import com.shuto.happyvalley.niopowerswapassist.core.domain.CoordTransform
+import com.shuto.happyvalley.niopowerswapassist.core.domain.LatLon
 import com.shuto.happyvalley.niopowerswapassist.core.domain.StationSnapshotUi
+import com.shuto.happyvalley.niopowerswapassist.core.domain.VehicleDashboardUi
 import com.shuto.happyvalley.niopowerswapassist.core.network.CreateSwapOrderOutcome
 import com.shuto.happyvalley.niopowerswapassist.core.network.NearbyStation
 import com.shuto.happyvalley.niopowerswapassist.core.network.StraightLineEnergyEstimate
 import com.shuto.happyvalley.niopowerswapassist.core.network.SwapStation
 import com.shuto.happyvalley.niopowerswapassist.core.network.SwapStationSearchItem
+import com.shuto.happyvalley.niopowerswapassist.core.security.BackendConfig
+import com.shuto.happyvalley.niopowerswapassist.core.security.UserPreferences
 import com.shuto.happyvalley.niopowerswapassist.data.AppRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -34,6 +39,7 @@ data class StationUiState(
     val chargingCount: Int = 0,
     val occupiedCount: Int = 0,
     val savedStations: List<SwapStation> = emptyList(),
+    val savedStationDistancesKm: Map<String, Double> = emptyMap(),
     val searchQuery: String = "",
     val searchResults: List<SwapStationSearchItem> = emptyList(),
     val searchSource: String? = null,
@@ -81,8 +87,17 @@ class StationViewModel(
         repository.configStore.preferencesFlow,
         repository.activeStation,
         repository.savedStations,
+        repository.dashboard,
         localState
-    ) { config, prefs, station, saved, local ->
+    ) { values ->
+        val config = values[0] as BackendConfig
+        val prefs = values[1] as UserPreferences
+        val station = values[2] as? StationSnapshotUi
+        @Suppress("UNCHECKED_CAST")
+        val saved = values[3] as List<SwapStation>
+        val dash = values[4] as? VehicleDashboardUi
+        val local = values[5] as LocalState
+
         val rawBatteries = station?.batteries.orEmpty()
         val filterOptions = BatteryReadinessMapper.availableFilterOptions(
             batteries = rawBatteries,
@@ -92,6 +107,34 @@ class StationViewModel(
         val groupedRaw = visible.groupBy { it.groupName }
         val groupedOrdered = BatteryReadinessMapper.sortGroupNames(groupedRaw.keys)
             .associateWith { groupedRaw[it].orEmpty() }
+
+        val vehiclePos = dash?.location?.takeIf { it.isValid }
+        val distances = if (vehiclePos != null) {
+            buildMap {
+                saved.forEach { st ->
+                    val lat = st.latitude
+                    val lon = st.longitude
+                    if (lat != null && lon != null && LatLon(lat, lon).isValid) {
+                        put(
+                            st.stationId,
+                            CoordTransform.haversineMeters(
+                                vehiclePos.latitude,
+                                vehiclePos.longitude,
+                                lat,
+                                lon
+                            ) / 1000.0
+                        )
+                    }
+                }
+            }
+        } else {
+            emptyMap()
+        }
+        val sortedSaved = if (distances.isNotEmpty()) {
+            saved.sortedBy { distances[it.stationId] ?: Double.POSITIVE_INFINITY }
+        } else {
+            saved
+        }
 
         StationUiState(
             isConfigured = config.isConfigured,
@@ -104,7 +147,8 @@ class StationViewModel(
             readyCount = visible.count { it.status == BatterySlotStatus.READY },
             chargingCount = visible.count { it.status == BatterySlotStatus.CHARGING },
             occupiedCount = visible.count { it.status == BatterySlotStatus.OCCUPIED },
-            savedStations = saved,
+            savedStations = sortedSaved,
+            savedStationDistancesKm = distances,
             searchQuery = local.searchQuery,
             searchResults = local.searchResults,
             searchSource = local.searchSource,

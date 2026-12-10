@@ -61,6 +61,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -232,14 +233,16 @@ fun NioMetricRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.Top
     ) {
         if (icon != null) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = tokens.textSecondary,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .size(16.dp)
             )
             Spacer(Modifier.width(8.dp))
         }
@@ -247,12 +250,16 @@ fun NioMetricRow(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
             color = tokens.textSecondary,
-            modifier = Modifier.weight(1f)
+            maxLines = 1,
+            softWrap = false
         )
+        Spacer(Modifier.width(12.dp))
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = valueColor
+            color = valueColor,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f)
         )
     }
 }

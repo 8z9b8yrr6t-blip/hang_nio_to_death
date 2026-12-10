@@ -143,10 +143,21 @@ fun StationScreen(
         }
     }
 
-    val quickStations = remember(state.nearbyStations, state.savedStations) {
+    val quickStations = remember(
+        state.nearbyStations,
+        state.savedStations,
+        state.savedStationDistancesKm,
+        state.station?.stationId
+    ) {
         buildList {
             state.nearbyStations.forEach { add(it.stationId to (it.name ?: it.stationId)) }
-            state.savedStations.forEach { add(it.stationId to it.stationName) }
+            state.savedStations.forEach { st ->
+                val distKm = state.savedStationDistancesKm[st.stationId]
+                val isSelected = st.stationId == state.station?.stationId
+                if (isSelected || distKm == null || distKm <= 50.0) {
+                    add(st.stationId to st.stationName)
+                }
+            }
         }.distinctBy { it.first }.take(10)
     }
 
@@ -208,7 +219,7 @@ fun StationScreen(
                 }
             }
 
-            if (quickStations.isNotEmpty() && (state.nearbyStations.isNotEmpty() || state.savedStations.size > 1)) {
+            if (quickStations.isNotEmpty() && (state.nearbyStations.isNotEmpty() || quickStations.size > 1)) {
                 item(key = "quick_station_chips") {
                     Row(
                         modifier = Modifier
@@ -686,7 +697,12 @@ private fun StationPickerSheetContent(
                 Text("后端记录换电站", style = MaterialTheme.typography.titleSmall, color = tokens.textSecondary)
             }
             items(state.savedStations, key = { "saved-${it.stationId}" }) { item ->
-                StationPickRow(item.stationName, item.stationAddress ?: item.stationId) {
+                val distText = state.savedStationDistancesKm[item.stationId]?.let {
+                    String.format(Locale.US, "约 %.1f km", it)
+                }
+                val detail = item.stationAddress?.takeIf { it.isNotBlank() } ?: item.stationId
+                val subtitle = listOfNotNull(distText, detail).joinToString(" · ")
+                StationPickRow(item.stationName, subtitle) {
                     onPickStation(item.stationId)
                 }
             }

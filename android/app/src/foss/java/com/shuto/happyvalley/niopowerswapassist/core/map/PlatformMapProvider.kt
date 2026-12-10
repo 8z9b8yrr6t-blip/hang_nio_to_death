@@ -32,7 +32,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.shuto.happyvalley.niopowerswapassist.core.designsystem.LocalNioTokens
-import com.shuto.happyvalley.niopowerswapassist.core.domain.CoordTransform
 import com.shuto.happyvalley.niopowerswapassist.core.domain.ExternalNavigation
 import com.shuto.happyvalley.niopowerswapassist.core.domain.LatLon
 import org.maplibre.android.MapLibre
@@ -57,19 +56,26 @@ private data class MapRenderData(
 )
 
 object PlatformMapProvider : PlatformMapEngine {
-    override val engineName: String = "MapLibre (OSM · GCJ-02 自动校准)"
+    override val engineName: String = "MapLibre (高德中文路网 · GCJ-02)"
     override val isCommercialKeyConfigured: Boolean = true
 
-    private const val OSM_STYLE_JSON = """
+    private const val AMAP_RASTER_STYLE_JSON = """
         {
           "version": 8,
-          "name": "OSM Raster",
+          "name": "AutoNavi Road Raster",
           "sources": {
-            "osm": {
+            "amap-road": {
               "type": "raster",
-              "tiles": ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+              "tiles": [
+                "https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x={x}&y={y}&z={z}",
+                "https://webrd02.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x={x}&y={y}&z={z}",
+                "https://webrd03.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x={x}&y={y}&z={z}",
+                "https://webrd04.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x={x}&y={y}&z={z}"
+              ],
               "tileSize": 256,
-              "attribution": "OpenStreetMap"
+              "minzoom": 3,
+              "maxzoom": 18,
+              "attribution": "高德地图"
             }
           },
           "layers": [
@@ -79,11 +85,11 @@ object PlatformMapProvider : PlatformMapEngine {
               "paint": { "background-color": "#ECEFF4" }
             },
             {
-              "id": "osm-tiles",
+              "id": "amap-road-tiles",
               "type": "raster",
-              "source": "osm",
-              "minzoom": 0,
-              "maxzoom": 19
+              "source": "amap-road",
+              "minzoom": 3,
+              "maxzoom": 18
             }
           ]
         }
@@ -107,21 +113,8 @@ object PlatformMapProvider : PlatformMapEngine {
             MapView(context, options).apply { onCreate(null) }
         }
         var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
-        val wgsCenter = remember(center) {
-            center?.let { CoordTransform.gcj02ToWgs84(it.latitude, it.longitude) }
-        }
-        val wgsLines = remember(polylines) {
-            polylines.map { line ->
-                line.copy(points = line.points.map { CoordTransform.gcj02ToWgs84(it.latitude, it.longitude) })
-            }
-        }
-        val wgsPins = remember(pins) {
-            pins.map { pin ->
-                pin.copy(position = CoordTransform.gcj02ToWgs84(pin.position.latitude, pin.position.longitude))
-            }
-        }
-        val renderData = remember(wgsCenter, wgsLines, wgsPins) {
-            MapRenderData(wgsCenter, wgsLines, wgsPins)
+        val renderData = remember(center, polylines, pins) {
+            MapRenderData(center, polylines, pins)
         }
         val latestData by rememberUpdatedState(renderData)
         var trackedLayerIds by remember { mutableStateOf(listOf<String>()) }
@@ -154,7 +147,7 @@ object PlatformMapProvider : PlatformMapEngine {
                         mapInstance = map
                         map.uiSettings.isCompassEnabled = false
                         map.uiSettings.isRotateGesturesEnabled = true
-                        map.setStyle(Style.Builder().fromJson(OSM_STYLE_JSON)) { style ->
+                        map.setStyle(Style.Builder().fromJson(AMAP_RASTER_STYLE_JSON)) { style ->
                             val (sIds, lIds) = applyOverlays(style, latestData, trackedSourceIds, trackedLayerIds)
                             trackedSourceIds = sIds
                             trackedLayerIds = lIds
@@ -229,7 +222,7 @@ object PlatformMapProvider : PlatformMapEngine {
                 shape = MaterialTheme.shapes.extraSmall
             ) {
                 Text(
-                    text = "© OSM · 已校准",
+                    text = "高德路网 · GCJ-02",
                     style = MaterialTheme.typography.labelSmall,
                     color = tokens.textSecondary,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)

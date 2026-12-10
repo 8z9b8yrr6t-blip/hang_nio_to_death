@@ -272,7 +272,13 @@ fun SettingsScreen(
                     Spacer(Modifier.height(10.dp))
                     NioMetricRow("健康检查", state.healthResult ?: "ok", tokens.green)
                     NioMetricRow("车辆配置", if (svc.vehicleConfigured) "已绑定" else "未配置")
-                    NioMetricRow("换电站配置", if (svc.stationConfigured) "已就绪" else "未配置")
+                    val stationConfigLabel = when {
+                        svc.stationConfigured && svc.stationTemplateConfigured -> "动态查站 + 单站轮询"
+                        svc.stationTemplateConfigured -> "动态查站已就绪"
+                        svc.stationConfigured -> "单站轮询已就绪"
+                        else -> "未配置"
+                    }
+                    NioMetricRow("换电站配置", stationConfigLabel)
                     NioMetricRow("已采快照 / 换电记录", "${svc.snapshotCount} / ${svc.confirmedCount}")
                     NioMetricRow("轮询周期", "${svc.pollIntervalSeconds} 秒")
                     Spacer(Modifier.height(8.dp))
@@ -283,7 +289,14 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Outlined.Refresh, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text(if (state.isPolling) "正在执行后端轮询…" else "立即触发后端同步轮询")
+                        Text(
+                            when {
+                                svc.stationConfigured && state.isPolling -> "正在执行后端轮询…"
+                                svc.stationConfigured -> "立即触发单站轮询"
+                                state.isPolling -> "正在同步实时数据…"
+                                else -> "立即同步车况与换电站"
+                            }
+                        )
                     }
                 }
                 if (!state.pollResultMessage.isNullOrBlank()) {
@@ -400,8 +413,30 @@ fun SettingsScreen(
                 if (!state.sseLastEventName.isNullOrBlank()) {
                     NioMetricRow("最近事件", "${state.sseLastEventName} (${state.sseLastEventId ?: "-"})")
                 }
-                if (!state.sseLastError.isNullOrBlank()) {
-                    NioMetricRow("最近流提示", state.sseLastError.orEmpty(), tokens.amber)
+                val sseError = state.sseLastError
+                if (!sseError.isNullOrBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = tokens.amber.copy(alpha = 0.12f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "最近流提示",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = tokens.amber
+                            )
+                            Text(
+                                text = sseError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.textPrimary
+                            )
+                        }
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

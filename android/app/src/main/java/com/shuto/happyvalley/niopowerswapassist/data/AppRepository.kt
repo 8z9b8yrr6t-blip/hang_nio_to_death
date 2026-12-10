@@ -182,10 +182,11 @@ class AppRepository(
         var attempt = 0
         var lastRetryMs: Int? = null
         while (true) {
-            _sseStatus.value = if (attempt == 0) {
-                BackendEventStreamStatus.CONNECTING
+            if (attempt == 0) {
+                _sseStatus.value = BackendEventStreamStatus.CONNECTING
+                _sseLastError.value = null
             } else {
-                BackendEventStreamStatus.RECONNECTING
+                _sseStatus.value = BackendEventStreamStatus.RECONNECTING
             }
             try {
                 streamClient.streamEvents(config, _sseLastEventId.value).collect { event ->
