@@ -1,26 +1,28 @@
 name: iOS
 
 on:
-  push:
-    branches: ["main"]
-    paths:
-      - "NIOPowerSwapAssist*/**"
-      - "Podfile"
-      - "Podfile.lock"
-      - ".github/workflows/ios.yml"
-  pull_request:
-    branches: ["main"]
-    paths:
-      - "NIOPowerSwapAssist*/**"
-      - "Podfile"
-      - "Podfile.lock"
-      - ".github/workflows/ios.yml"
+  # Only manual triggers: fork repositories often keep push-triggered runs
+  # stuck in "queued" until they are explicitly approved in the UI.
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "macOS runner label (switch if the job stays queued)"
+        required: true
+        default: "macos-15"
+        type: choice
+        options:
+          - macos-15
+          - macos-14
+          - macos-latest
+
+concurrency:
+  group: ios-unsigned-ipa
+  cancel-in-progress: true
 
 jobs:
   unsigned-ipa:
     name: Build unsigned IPA
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
