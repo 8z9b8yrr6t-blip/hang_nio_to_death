@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -578,18 +579,21 @@ private fun StationPickerSheetContent(
 ) {
     val tokens = LocalNioTokens.current
     LazyColumn(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .imePadding()
+            .padding(horizontal = 16.dp),
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item {
+        item(key = "picker-title") {
             Text(
                 text = "选择或搜索换电站",
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = tokens.textPrimary
             )
         }
-        item {
+        item(key = "picker-actions") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = onSelectNearest,
@@ -693,7 +697,7 @@ private fun StationPickerSheetContent(
             }
         }
         if (state.savedStations.isNotEmpty()) {
-            item {
+            item(key = "saved-header") {
                 Text("后端记录换电站", style = MaterialTheme.typography.titleSmall, color = tokens.textSecondary)
             }
             items(state.savedStations, key = { "saved-${it.stationId}" }) { item ->

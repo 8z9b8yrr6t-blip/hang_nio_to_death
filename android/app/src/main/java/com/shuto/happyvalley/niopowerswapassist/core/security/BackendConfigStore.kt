@@ -21,35 +21,74 @@ data class BackendConfig(
     val controlKey: String = ""
 ) {
     val isConfigured: Boolean
-        get() = validateBaseUrl(baseUrl).isSuccess && apiKey.trim().length in 32..512
+        get() = validateBaseUrl(baseUrl).isSuccess &&
+            validateSecretKey(apiKey, "API Key", allowEmpty = false).isSuccess
 
     val isControlConfigured: Boolean
-        get() = isConfigured && controlKey.trim().length in 32..512
+        get() = isConfigured &&
+            controlKey.trim().isNotEmpty() &&
+            validateSecretKey(controlKey, "车控 Key", allowEmpty = false).isSuccess
 
     companion object {
         const val DEFAULT_BASE_URL = "http://10.0.2.2:8080"
 
+        fun sanitizeSecretInput(raw: String): String =
+            raw.filterNot { it == '\r' || it == '\n' || it.isISOControl() }
+
+        fun containsInnerLineBreak(raw: String): Boolean =
+            raw.trim().any { it == '\r' || it == '\n' }
+
+        fun sanitizeStoredSecret(raw: String): String {
+            val candidate = if (raw.any { it == '\r' || it == '\n' }) {
+                raw.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+            } else {
+                raw.trim()
+            }
+            return candidate.filterNot { it.isISOControl() }
+        }
+
+        fun validateSecretKey(raw: String, label: String, allowEmpty: Boolean): Result<String> {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) {
+                return if (allowEmpty) {
+                    Result.success("")
+                } else {
+                    Result.failure(IllegalArgumentException("$label 长度应为 32–512 字符"))
+                }
+            }
+            if (trimmed.any { it.isWhitespace() || it.isISOControl() }) {
+                return Result.failure(IllegalArgumentException("$label 不能包含空格、换行或控制字符，请检查粘贴内容"))
+            }
+            if (trimmed.any { it !in '\u0021'..'\u007e' }) {
+                return Result.failure(IllegalArgumentException("$label 仅支持可见英文、数字或符号（不能包含中文或不可见字符）"))
+            }
+            if (trimmed.length !in 32..512) {
+                val suffix = if (allowEmpty) "（留空表示禁用车控）" else ""
+                return Result.failure(IllegalArgumentException("$label 长度应为 32–512 字符$suffix"))
+            }
+            return Result.success(trimmed)
+        }
+
         fun validate(baseUrl: String, apiKey: String, controlKey: String): Result<BackendConfig> {
             val normalizedUrl = validateBaseUrl(baseUrl).getOrElse { return Result.failure(it) }
-            val trimmedKey = apiKey.trim()
-            if (trimmedKey.length !in 32..512) {
-                return Result.failure(IllegalArgumentException("API Key 长度应为 32–512 字符"))
-            }
-            val trimmedControl = controlKey.trim()
-            if (trimmedControl.isNotEmpty() && trimmedControl.length !in 32..512) {
-                return Result.failure(IllegalArgumentException("车控 Key 长度应为 32–512 字符（留空表示禁用车控）"))
-            }
+            val validatedKey = validateSecretKey(apiKey, "API Key", allowEmpty = false)
+                .getOrElse { return Result.failure(it) }
+            val validatedControl = validateSecretKey(controlKey, "车控 Key", allowEmpty = true)
+                .getOrElse { return Result.failure(it) }
             return Result.success(
                 BackendConfig(
                     baseUrl = normalizedUrl,
-                    apiKey = trimmedKey,
-                    controlKey = trimmedControl
+                    apiKey = validatedKey,
+                    controlKey = validatedControl
                 )
             )
         }
 
         fun validateBaseUrl(raw: String): Result<String> {
             val trimmed = raw.trim().replace(Regex("/+$"), "")
+            if (trimmed.any { it.isWhitespace() || it.isISOControl() }) {
+                return Result.failure(IllegalArgumentException("后端地址不能包含空格或换行符"))
+            }
             val uri = try {
                 URI(trimmed)
             } catch (_: Throwable) {
@@ -152,9 +191,9 @@ class BackendConfigStore(
     }
 
     private fun decodeConfig(prefs: Preferences): BackendConfig {
-        val url = prefs[Keys.BASE_URL] ?: BackendConfig.DEFAULT_BASE_URL
-        val apiKey = prefs[Keys.API_KEY_ENC]?.let { cipher.decrypt(it) }.orEmpty()
-        val controlKey = prefs[Keys.CONTROL_KEY_ENC]?.let { cipher.decrypt(it) }.orEmpty()
+        val url = BackendConfig.sanitizeSecretInput(prefs[Keys.BASE_URL] ?: BackendConfig.DEFAULT_BASE_URL).trim()
+        val apiKey = prefs[Keys.API_KEY_ENC]?.let { cipher.decrypt(it) }?.let(BackendConfig::sanitizeStoredSecret).orEmpty()
+        val controlKey = prefs[Keys.CONTROL_KEY_ENC]?.let { cipher.decrypt(it) }?.let(BackendConfig::sanitizeStoredSecret).orEmpty()
         return BackendConfig(baseUrl = url, apiKey = apiKey, controlKey = controlKey)
     }
 }

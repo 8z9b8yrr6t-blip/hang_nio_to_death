@@ -130,15 +130,20 @@ class BackendEventStreamClient(
     private val client: OkHttpClient = defaultStreamClient()
 ) {
     fun buildRequest(config: BackendConfig, lastEventId: String?): Request {
-        val base = config.baseUrl.trim().trimEnd('/')
+        val base = BackendConfig.validateBaseUrl(config.baseUrl).getOrElse {
+            throw IOException(it.message ?: "后端地址无效")
+        }
+        val apiKey = BackendConfig.validateSecretKey(config.apiKey, "API Key", allowEmpty = false).getOrElse {
+            throw IOException(it.message ?: "API Key 格式无效")
+        }
         val builder = Request.Builder()
             .url("$base/api/v1/events")
-            .header("Authorization", "Bearer ${config.apiKey}")
+            .header("Authorization", "Bearer $apiKey")
             .header("Accept", "text/event-stream")
             .header("Cache-Control", "no-cache")
             .get()
         if (!lastEventId.isNullOrBlank()) {
-            builder.header("Last-Event-ID", lastEventId)
+            builder.header("Last-Event-ID", BackendConfig.sanitizeSecretInput(lastEventId))
         }
         return builder.build()
     }

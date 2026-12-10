@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -424,14 +425,17 @@ private fun PoiPickerSheetContent(
         RoutePointRole.DESTINATION -> "选择目的地"
     }
     LazyColumn(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .imePadding()
+            .padding(horizontal = 16.dp),
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item {
+        item(key = "poi-title") {
             Text(roleLabel, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = tokens.textPrimary)
         }
-        item {
+        item(key = "poi-search") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = state.poiQuery,
@@ -447,7 +451,7 @@ private fun PoiPickerSheetContent(
         }
 
         state.vehicleLocation?.let { loc ->
-            item {
+            item(key = "poi-vehicle-loc") {
                 OutlinedButton(
                     onClick = {
                         onPickPoi(
@@ -468,7 +472,7 @@ private fun PoiPickerSheetContent(
         }
 
         if (state.poiSearchResults.isNotEmpty()) {
-            item { Text("搜索结果", style = MaterialTheme.typography.titleSmall, color = tokens.blue) }
+            item(key = "poi-search-header") { Text("搜索结果", style = MaterialTheme.typography.titleSmall, color = tokens.blue) }
             items(state.poiSearchResults, key = { it.id }) { item ->
                 val poi = SendRoutePoiInput(
                     name = item.name,
@@ -499,7 +503,7 @@ private fun PoiPickerSheetContent(
         }
 
         if (state.favoritePois.isNotEmpty()) {
-            item { Text("常用收藏地点", style = MaterialTheme.typography.titleSmall, color = tokens.green) }
+            item(key = "poi-fav-header") { Text("常用收藏地点", style = MaterialTheme.typography.titleSmall, color = tokens.green) }
             items(state.favoritePois, key = { it.id }) { fav ->
                 Surface(
                     onClick = {
@@ -536,7 +540,7 @@ private fun PoiPickerSheetContent(
 
         val validStations = state.savedStations.filter { it.latitude != null && it.longitude != null }
         if (validStations.isNotEmpty()) {
-            item { Text("已知换电站", style = MaterialTheme.typography.titleSmall, color = tokens.textSecondary) }
+            item(key = "poi-stations-header") { Text("已知换电站", style = MaterialTheme.typography.titleSmall, color = tokens.textSecondary) }
             items(validStations, key = { "st-${it.stationId}" }) { station ->
                 Surface(
                     onClick = {

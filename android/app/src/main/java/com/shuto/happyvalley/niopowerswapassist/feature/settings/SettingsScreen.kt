@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,8 +17,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDone
@@ -86,40 +86,37 @@ fun SettingsScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { notifTick++ }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (!state.errorMessage.isNullOrBlank()) {
-            item {
-                NioCard(backgroundColor = tokens.red.copy(alpha = 0.12f)) {
+            NioCard(backgroundColor = tokens.red.copy(alpha = 0.12f)) {
+                Text(
+                    text = state.errorMessage.orEmpty(),
+                    color = tokens.red,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        }
+        if (!state.noticeMessage.isNullOrBlank()) {
+            NioCard(backgroundColor = tokens.green.copy(alpha = 0.12f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = tokens.green)
                     Text(
-                        text = state.errorMessage.orEmpty(),
-                        color = tokens.red,
+                        text = state.noticeMessage.orEmpty(),
+                        color = tokens.green,
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
             }
         }
-        if (!state.noticeMessage.isNullOrBlank()) {
-            item {
-                NioCard(backgroundColor = tokens.green.copy(alpha = 0.12f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = tokens.green)
-                        Text(
-                            text = state.noticeMessage.orEmpty(),
-                            color = tokens.green,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                }
-            }
-        }
 
         // 1. Dual Design Style & Theme Mode Switcher
-        item {
-            NioCard {
+        NioCard {
                 NioSectionHeader(
                     title = "界面风格（秒级无重启切换）",
                     subtitle = "共用全部数据与内核，随时比较两种设计语言",
@@ -176,12 +173,10 @@ fun SettingsScreen(
                         }
                     }
                 }
-            }
         }
 
         // 2. Backend Config
-        item {
-            NioCard {
+        NioCard {
                 NioSectionHeader(
                     title = "后端服务器配置",
                     subtitle = "凭据经 Android Keystore AES-256-GCM 加密保存",
@@ -307,12 +302,10 @@ fun SettingsScreen(
                         modifier = Modifier.padding(top = 6.dp)
                     )
                 }
-            }
         }
 
         // 3. Account SMS Login
-        item {
-            NioCard {
+        NioCard {
                 NioSectionHeader(
                     title = "蔚来 / 乐道账号短信登录",
                     subtitle = "验证码直连你的后端完成绑定；App 本地不保存手机号与 Token"
@@ -367,12 +360,10 @@ fun SettingsScreen(
                         modifier = Modifier.padding(top = 8.dp)
                     )
                 }
-            }
         }
 
         // 4. Preferred Battery Tier (NIO + ONVO)
-        item {
-            NioCard {
+        NioCard {
                 NioSectionHeader(
                     title = "换电站默认筛选电池规格",
                     subtitle = "同时兼容蔚来 (70/75/100/102/150) 与乐道 (60/85 kWh)"
@@ -390,18 +381,16 @@ fun SettingsScreen(
                         )
                     }
                 }
-            }
         }
 
         // 5. Notifications & Diagnostics
-        item {
-            val diag = remember(notifTick) { viewModel.notificationDiagnostics(context) }
-            val hasPostNotif = remember(notifTick) {
-                Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-                    PackageManager.PERMISSION_GRANTED
-            }
-            NioCard {
+        val diag = remember(notifTick) { viewModel.notificationDiagnostics(context) }
+        val hasPostNotif = remember(notifTick) {
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+        NioCard {
                 NioSectionHeader(
                     title = "通知与系统诊断",
                     subtitle = diag
@@ -456,7 +445,6 @@ fun SettingsScreen(
                     ) {
                         Text("系统通知设置")
                     }
-                }
             }
         }
     }

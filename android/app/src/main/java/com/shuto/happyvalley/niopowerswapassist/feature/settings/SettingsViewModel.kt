@@ -93,11 +93,47 @@ class SettingsViewModel(
         }
     }
 
-    fun updateBaseUrl(value: String) = formState.update { it.copy(baseUrlInput = value, errorMessage = null) }
-    fun updateApiKey(value: String) = formState.update { it.copy(apiKeyInput = value, errorMessage = null) }
-    fun updateControlKey(value: String) = formState.update { it.copy(controlKeyInput = value, errorMessage = null) }
-    fun updateSmsMobile(value: String) = formState.update { it.copy(smsMobile = value, errorMessage = null) }
-    fun updateSmsCode(value: String) = formState.update { it.copy(smsCode = value, errorMessage = null) }
+    fun updateBaseUrl(value: String) = formState.update {
+        it.copy(baseUrlInput = BackendConfig.sanitizeSecretInput(value), errorMessage = null)
+    }
+
+    fun updateApiKey(value: String) {
+        val hadInnerLineBreak = BackendConfig.containsInnerLineBreak(value)
+        val sanitized = BackendConfig.sanitizeSecretInput(value)
+        formState.update {
+            it.copy(
+                apiKeyInput = sanitized,
+                errorMessage = if (hadInnerLineBreak) {
+                    "检测到粘贴内容包含多行换行，已自动移除换行符，请展开核对 API Key"
+                } else {
+                    null
+                }
+            )
+        }
+    }
+
+    fun updateControlKey(value: String) {
+        val hadInnerLineBreak = BackendConfig.containsInnerLineBreak(value)
+        val sanitized = BackendConfig.sanitizeSecretInput(value)
+        formState.update {
+            it.copy(
+                controlKeyInput = sanitized,
+                errorMessage = if (hadInnerLineBreak) {
+                    "检测到粘贴内容包含多行换行，已自动移除换行符，请展开核对车控 Key"
+                } else {
+                    null
+                }
+            )
+        }
+    }
+
+    fun updateSmsMobile(value: String) = formState.update {
+        it.copy(smsMobile = BackendConfig.sanitizeSecretInput(value), errorMessage = null)
+    }
+
+    fun updateSmsCode(value: String) = formState.update {
+        it.copy(smsCode = BackendConfig.sanitizeSecretInput(value), errorMessage = null)
+    }
     fun clearMessages() = formState.update { it.copy(noticeMessage = null, errorMessage = null) }
 
     fun setDesignStyle(style: AppDesignStyle) {
