@@ -5,8 +5,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.glance.Button
-import androidx.glance.ButtonDefaults
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
@@ -16,7 +14,6 @@ import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
-import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
@@ -26,7 +23,6 @@ import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
-import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
@@ -37,6 +33,8 @@ import com.shuto.happyvalley.niopowerswapassist.NioAssistApplication
 import com.shuto.happyvalley.niopowerswapassist.core.designsystem.AppDesignStyle
 import com.shuto.happyvalley.niopowerswapassist.core.domain.BatteryReadinessMapper
 import com.shuto.happyvalley.niopowerswapassist.core.domain.BatterySlotStatus
+import com.shuto.happyvalley.niopowerswapassist.core.domain.CoordTransform
+import com.shuto.happyvalley.niopowerswapassist.core.domain.LatLon
 import com.shuto.happyvalley.niopowerswapassist.core.domain.StationSnapshotUi
 import kotlinx.coroutines.flow.first
 import java.util.Locale
@@ -58,6 +56,19 @@ class StationStatusWidget : GlanceAppWidget() {
         val visible = station?.let { BatteryReadinessMapper.filterBatteries(it.batteries, preferredTier) }.orEmpty()
         val readyCount = visible.count { it.status == BatterySlotStatus.READY }
         val chargingCount = visible.count { it.status == BatterySlotStatus.CHARGING }
+        val resolvedDistanceKm = station?.distanceKm ?: run {
+            val car = repo.dashboard.value?.location?.takeIf { it.isValid }
+            val saved = station?.let { st ->
+                repo.savedStations.value.firstOrNull { it.stationId == st.stationId }
+            }
+            val lat = saved?.latitude
+            val lon = saved?.longitude
+            if (car != null && lat != null && lon != null && LatLon(lat, lon).isValid) {
+                CoordTransform.haversineMeters(car.latitude, car.longitude, lat, lon) / 1000.0
+            } else null
+        }
+        val shortName = station?.stationName?.let(WidgetTextFormatter::shortStationName)
+            ?.takeIf { it.isNotBlank() } ?: "换电站库存"
         val palette = WidgetLayoutSupport.palette(isMaterial)
 
         provideContent {
@@ -65,10 +76,28 @@ class StationStatusWidget : GlanceAppWidget() {
                 val size = LocalSize.current
                 val corner = if (isMaterial) 22.dp else 18.dp
                 when {
-                    size.height < 90.dp -> StationStripContent(station, readyCount, chargingCount, palette, corner)
-                    size.width < 105.dp -> StationNarrowVerticalContent(station, readyCount, chargingCount, palette, corner)
-                    size.width < 210.dp -> StationSquareContent(station, readyCount, chargingCount, palette, corner)
-                    else -> StationWideContent(station, preferredTier, readyCount, chargingCount, palette, corner)
+                    size.height < 90.dp -> StationStripContent(station, shortName, readyCount, chargingCount, palette, corner)
+                    size.width < 105.dp -> StationNarrowVerticalContent(station, shortName, readyCount, chargingCount, palette, corner)
+                    size.width < 210.dp -> StationSquareContent(
+                        station = station,
+                        shortName = shortName,
+                        preferredTier = preferredTier,
+                        distanceKm = resolvedDistanceKm,
+                        readyCount = readyCount,
+                        chargingCount = chargingCount,
+                        palette = palette,
+                        corner = corner
+                    )
+                    else -> StationWideContent(
+                        station = station,
+                        shortName = shortName,
+                        preferredTier = preferredTier,
+                        distanceKm = resolvedDistanceKm,
+                        readyCount = readyCount,
+                        chargingCount = chargingCount,
+                        palette = palette,
+                        corner = corner
+                    )
                 }
             }
         }
@@ -78,38 +107,56 @@ class StationStatusWidget : GlanceAppWidget() {
 @Composable
 private fun StationStripContent(
     station: StationSnapshotUi?,
+    shortName: String,
     readyCount: Int,
     chargingCount: Int,
     palette: WidgetLayoutSupport.Palette,
     corner: Dp
 ) {
+    val heroTint = if (readyCount > 0) palette.readyTint else palette.waitTint
+    val heroBg = if (readyCount > 0) palette.readyBg else palette.waitBg
+
     Row(
         modifier = GlanceModifier
             .fillMaxSize()
             .background(palette.background)
             .cornerRadius(corner)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .padding(horizontal = 10.dp, vertical = 7.dp)
             .clickable(actionStartActivity<MainActivity>()),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = if (station == null) "换电" else "可换 $readyCount",
-            style = TextStyle(color = palette.readyTint, fontSize = 18.sp, fontWeight = FontWeight.Bold),
-            maxLines = 1
-        )
-        Spacer(GlanceModifier.width(8.dp))
-        Column(modifier = GlanceModifier.defaultWeight()) {
+        Column(
+            modifier = GlanceModifier
+                .background(heroBg)
+                .cornerRadius(12.dp)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Text(
-                text = station?.stationName ?: "换电站库存",
-                style = TextStyle(color = palette.primaryText, fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                text = if (station == null) "--" else "$readyCount",
+                style = TextStyle(color = heroTint, fontSize = 16.sp, fontWeight = FontWeight.Bold),
                 maxLines = 1
             )
             Text(
-                text = if (station == null) "点此同步站况" else "充 $chargingCount · ${queueLabel(station)}",
+                text = "可换",
+                style = TextStyle(color = heroTint, fontSize = 9.sp, fontWeight = FontWeight.Medium),
+                maxLines = 1
+            )
+        }
+        Spacer(GlanceModifier.width(8.dp))
+        Column(modifier = GlanceModifier.defaultWeight()) {
+            Text(
+                text = shortName,
+                style = TextStyle(color = palette.primaryText, fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                maxLines = 1
+            )
+            Text(
+                text = if (station == null) "点此同步站况" else "充 $chargingCount · ${WidgetTextFormatter.formatQueueShort(station.vehiclesAhead)}",
                 style = TextStyle(color = palette.secondaryText, fontSize = 10.sp),
                 maxLines = 1
             )
         }
+        Spacer(GlanceModifier.width(4.dp))
         WidgetLayoutSupport.CompactRefreshBadge(palette)
     }
 }
@@ -117,11 +164,13 @@ private fun StationStripContent(
 @Composable
 private fun StationNarrowVerticalContent(
     station: StationSnapshotUi?,
+    shortName: String,
     readyCount: Int,
     chargingCount: Int,
     palette: WidgetLayoutSupport.Palette,
     corner: Dp
 ) {
+    val heroTint = if (readyCount > 0) palette.readyTint else palette.waitTint
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
@@ -129,23 +178,28 @@ private fun StationNarrowVerticalContent(
             .cornerRadius(corner)
             .padding(8.dp)
             .clickable(actionStartActivity<MainActivity>()),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalAlignment = Alignment.Vertical.CenterVertically
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        Spacer(GlanceModifier.defaultWeight())
         Text(
-            text = if (station == null) "--" else "可换 $readyCount",
-            style = TextStyle(color = palette.readyTint, fontSize = 18.sp, fontWeight = FontWeight.Bold),
+            text = if (station == null) "--" else "$readyCount",
+            style = TextStyle(color = heroTint, fontSize = 22.sp, fontWeight = FontWeight.Bold),
             maxLines = 1
         )
         Text(
-            text = if (station == null) "换电站" else "充 $chargingCount 块",
-            style = TextStyle(color = palette.secondaryText, fontSize = 11.sp),
+            text = "块可换",
+            style = TextStyle(color = palette.secondaryText, fontSize = 10.sp),
             maxLines = 1
         )
-        Spacer(GlanceModifier.height(4.dp))
+        Spacer(GlanceModifier.defaultWeight())
         Text(
-            text = station?.stationName ?: "点此刷新",
-            style = TextStyle(color = palette.primaryText, fontSize = 10.sp),
+            text = shortName,
+            style = TextStyle(color = palette.primaryText, fontSize = 10.sp, fontWeight = FontWeight.Medium),
+            maxLines = 1
+        )
+        Text(
+            text = if (station == null) "点此刷新" else "充$chargingCount",
+            style = TextStyle(color = palette.secondaryText, fontSize = 10.sp),
             maxLines = 1
         )
     }
@@ -154,72 +208,29 @@ private fun StationNarrowVerticalContent(
 @Composable
 private fun StationSquareContent(
     station: StationSnapshotUi?,
-    readyCount: Int,
-    chargingCount: Int,
-    palette: WidgetLayoutSupport.Palette,
-    corner: Dp
-) {
-    Column(
-        modifier = GlanceModifier
-            .fillMaxSize()
-            .background(palette.background)
-            .cornerRadius(corner)
-            .padding(10.dp)
-            .clickable(actionStartActivity<MainActivity>()),
-        verticalAlignment = Alignment.Vertical.CenterVertically
-    ) {
-        Row(
-            modifier = GlanceModifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = station?.stationName ?: "换电站库存",
-                style = TextStyle(color = palette.primaryText, fontSize = 13.sp, fontWeight = FontWeight.Bold),
-                maxLines = 1,
-                modifier = GlanceModifier.defaultWeight()
-            )
-            WidgetLayoutSupport.CompactRefreshBadge(palette)
-        }
-        Spacer(GlanceModifier.height(6.dp))
-        if (station == null) {
-            Text(
-                text = "暂无缓存，点此刷新",
-                style = TextStyle(color = palette.secondaryText, fontSize = 11.sp),
-                maxLines = 1
-            )
-        } else {
-            Text(
-                text = "可换 $readyCount 块",
-                style = TextStyle(color = palette.readyTint, fontSize = 22.sp, fontWeight = FontWeight.Bold),
-                maxLines = 1
-            )
-            Spacer(GlanceModifier.height(2.dp))
-            Text(
-                text = "充 $chargingCount 块 · ${queueLabel(station)}",
-                style = TextStyle(color = palette.secondaryText, fontSize = 11.sp),
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun StationWideContent(
-    station: StationSnapshotUi?,
+    shortName: String,
     preferredTier: String,
+    distanceKm: Double?,
     readyCount: Int,
     chargingCount: Int,
     palette: WidgetLayoutSupport.Palette,
     corner: Dp
 ) {
+    val heroTint = if (readyCount > 0) palette.readyTint else palette.waitTint
+    val queueTint = if ((station?.vehiclesAhead ?: 0) > 0) palette.waitTint else palette.readyTint
+    val queueBg = if ((station?.vehiclesAhead ?: 0) > 0) palette.waitBg else palette.readyBg
+    val metaText = listOfNotNull(
+        preferredTier.takeIf { it.isNotBlank() },
+        distanceKm?.let { String.format(Locale.US, "%.1f km", it) }
+    ).joinToString(" · ")
+
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
             .background(palette.background)
             .cornerRadius(corner)
-            .padding(14.dp)
-            .clickable(actionStartActivity<MainActivity>()),
-        verticalAlignment = Alignment.Vertical.CenterVertically
+            .padding(12.dp)
+            .clickable(actionStartActivity<MainActivity>())
     ) {
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
@@ -227,69 +238,200 @@ private fun StationWideContent(
         ) {
             Column(modifier = GlanceModifier.defaultWeight()) {
                 Text(
-                    text = station?.stationName ?: "换电站库存",
-                    style = TextStyle(color = palette.primaryText, fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                    text = shortName,
+                    style = TextStyle(color = palette.primaryText, fontSize = 14.sp, fontWeight = FontWeight.Bold),
                     maxLines = 1
                 )
-                val meta = buildList {
-                    add("规格：$preferredTier")
-                    station?.distanceKm?.let { add(String.format(Locale.US, "%.1f km", it)) }
-                }.joinToString(" · ")
-                Text(
-                    text = meta,
-                    style = TextStyle(color = palette.secondaryText, fontSize = 12.sp),
-                    maxLines = 1
-                )
+                if (metaText.isNotBlank()) {
+                    Text(
+                        text = metaText,
+                        style = TextStyle(color = palette.secondaryText, fontSize = 10.sp),
+                        maxLines = 1
+                    )
+                }
             }
-            Button(
-                text = "刷新",
-                onClick = actionRunCallback<RefreshWidgetsCallback>(),
-                colors = ButtonDefaults.buttonColors(
-                    backgroundColor = palette.chipBg,
-                    contentColor = palette.chipContent
-                )
-            )
+            Spacer(GlanceModifier.width(6.dp))
+            WidgetLayoutSupport.CompactRefreshBadge(palette)
         }
 
-        Spacer(GlanceModifier.height(8.dp))
+        Spacer(GlanceModifier.defaultWeight())
 
         if (station == null) {
             Text(
-                text = "暂无换电站缓存，点此刷新",
-                style = TextStyle(color = palette.secondaryText, fontSize = 12.sp)
+                text = "暂无缓存，点此刷新",
+                style = TextStyle(color = palette.secondaryText, fontSize = 12.sp),
+                maxLines = 1
             )
+            Spacer(GlanceModifier.defaultWeight())
         } else {
             Row(
                 modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Vertical.Bottom
+            ) {
+                Text(
+                    text = "$readyCount",
+                    style = TextStyle(color = heroTint, fontSize = 32.sp, fontWeight = FontWeight.Bold),
+                    maxLines = 1
+                )
+                Spacer(GlanceModifier.width(5.dp))
+                Column {
+                    Text(
+                        text = "块可换",
+                        style = TextStyle(color = palette.primaryText, fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "充电中 $chargingCount 块",
+                        style = TextStyle(color = palette.secondaryText, fontSize = 10.sp),
+                        maxLines = 1
+                    )
+                }
+            }
+
+            Spacer(GlanceModifier.defaultWeight())
+
+            Row(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .background(queueBg)
+                    .cornerRadius(10.dp)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "可换 $readyCount 块",
-                    style = TextStyle(color = palette.readyTint, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                )
-                Text(
-                    text = "  · 充 $chargingCount 块",
-                    style = TextStyle(color = palette.secondaryText, fontSize = 13.sp)
+                    text = WidgetTextFormatter.formatQueueShort(station.vehiclesAhead),
+                    style = TextStyle(color = queueTint, fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                    maxLines = 1
                 )
                 Spacer(GlanceModifier.defaultWeight())
-                val ahead = station.vehiclesAhead
                 Text(
-                    text = queueLabel(station),
-                    style = TextStyle(
-                        color = if ((ahead ?: 0) > 0) palette.waitTint else palette.readyTint,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                    text = WidgetTextFormatter.formatWaitShort(station.estimatedWaitMinutes, station.isScannable),
+                    style = TextStyle(color = palette.secondaryText, fontSize = 10.sp),
+                    maxLines = 1
                 )
             }
         }
     }
 }
 
-private fun queueLabel(station: StationSnapshotUi): String = when (val ahead = station.vehiclesAhead) {
-    null -> "排队 --"
-    0 -> "无需排队"
-    else -> "前车 $ahead 辆"
+@Composable
+private fun StationWideContent(
+    station: StationSnapshotUi?,
+    shortName: String,
+    preferredTier: String,
+    distanceKm: Double?,
+    readyCount: Int,
+    chargingCount: Int,
+    palette: WidgetLayoutSupport.Palette,
+    corner: Dp
+) {
+    val heroTint = if (readyCount > 0) palette.readyTint else palette.waitTint
+    val meta = listOfNotNull(
+        "规格：$preferredTier",
+        distanceKm?.let { String.format(Locale.US, "%.1f km", it) }
+    ).joinToString(" · ")
+
+    Column(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .background(palette.background)
+            .cornerRadius(corner)
+            .padding(14.dp)
+            .clickable(actionStartActivity<MainActivity>())
+    ) {
+        Row(
+            modifier = GlanceModifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = GlanceModifier.defaultWeight()) {
+                Text(
+                    text = shortName,
+                    style = TextStyle(color = palette.primaryText, fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                    maxLines = 1
+                )
+                Text(
+                    text = meta,
+                    style = TextStyle(color = palette.secondaryText, fontSize = 11.sp),
+                    maxLines = 1
+                )
+            }
+            Spacer(GlanceModifier.width(6.dp))
+            WidgetLayoutSupport.CompactRefreshBadge(palette)
+        }
+
+        Spacer(GlanceModifier.defaultWeight())
+
+        if (station == null) {
+            Text(
+                text = "暂无换电站缓存，点此刷新",
+                style = TextStyle(color = palette.secondaryText, fontSize = 12.sp),
+                maxLines = 1
+            )
+        } else {
+            val ahead = station.vehiclesAhead
+            val queueTint = if ((ahead ?: 0) > 0) palette.waitTint else palette.readyTint
+            val queueBg = if ((ahead ?: 0) > 0) palette.waitBg else palette.readyBg
+
+            Row(modifier = GlanceModifier.fillMaxWidth()) {
+                Column(
+                    modifier = GlanceModifier
+                        .defaultWeight()
+                        .background(if (readyCount > 0) palette.readyBg else palette.waitBg)
+                        .cornerRadius(12.dp)
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = "$readyCount 块",
+                        style = TextStyle(color = heroTint, fontSize = 18.sp, fontWeight = FontWeight.Bold),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "可换满电",
+                        style = TextStyle(color = palette.secondaryText, fontSize = 10.sp),
+                        maxLines = 1
+                    )
+                }
+                Spacer(GlanceModifier.width(8.dp))
+                Column(
+                    modifier = GlanceModifier
+                        .defaultWeight()
+                        .background(palette.surfaceSecondary)
+                        .cornerRadius(12.dp)
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = "$chargingCount 块",
+                        style = TextStyle(color = palette.waitTint, fontSize = 18.sp, fontWeight = FontWeight.Bold),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "充电中",
+                        style = TextStyle(color = palette.secondaryText, fontSize = 10.sp),
+                        maxLines = 1
+                    )
+                }
+                Spacer(GlanceModifier.width(8.dp))
+                Column(
+                    modifier = GlanceModifier
+                        .defaultWeight()
+                        .background(queueBg)
+                        .cornerRadius(12.dp)
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = WidgetTextFormatter.formatQueueShort(ahead),
+                        style = TextStyle(color = queueTint, fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = WidgetTextFormatter.formatWaitShort(station.estimatedWaitMinutes, station.isScannable),
+                        style = TextStyle(color = palette.secondaryText, fontSize = 10.sp),
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
 }
 
 class StationStatusWidgetReceiver : GlanceAppWidgetReceiver() {

@@ -351,7 +351,7 @@ fun VehicleScreen(
                     NioCard {
                         NioSectionHeader(
                             title = "车辆位置",
-                            subtitle = if (polylines.isNotEmpty()) "附带近期采样轨迹" else "车辆实时坐标（已对齐高德）",
+                            subtitle = if (polylines.isNotEmpty()) "附带近期采样轨迹" else null,
                             trailing = {
                                 TextButton(onClick = {
                                     ExternalNavigation.openExternalMap(

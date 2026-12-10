@@ -81,6 +81,7 @@ class StationViewModel(
 
     private val localState = MutableStateFlow(LocalState())
     private var lastStationRefreshMs: Long = 0L
+    private var lastNearbyRefreshMs: Long = 0L
 
     val uiState: StateFlow<StationUiState> = combine(
         repository.configStore.configFlow,
@@ -168,12 +169,18 @@ class StationViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StationUiState())
 
     fun ensureLoaded() {
-        val stale = (System.currentTimeMillis() - lastStationRefreshMs) > 60_000L
+        val now = System.currentTimeMillis()
+        val stale = (now - lastStationRefreshMs) > 60_000L
         if (repository.activeStation.value == null || stale) {
             refreshStation()
         }
         viewModelScope.launch {
             runCatching { repository.loadSavedStations() }
+        }
+        val local = localState.value
+        val nearbyStale = (now - lastNearbyRefreshMs) > 300_000L
+        if ((local.nearbyStations.isEmpty() || nearbyStale) && !local.isLoadingNearby && repository.dashboard.value?.location != null) {
+            loadNearbyAroundVehicle()
         }
     }
 
@@ -290,6 +297,7 @@ class StationViewModel(
             localState.update { it.copy(isLoadingNearby = true, pickerErrorMessage = null) }
             runCatching { repository.loadNearbyStations(pos.latitude, pos.longitude) }
                 .onSuccess { res ->
+                    lastNearbyRefreshMs = System.currentTimeMillis()
                     localState.update {
                         it.copy(
                             isLoadingNearby = false,

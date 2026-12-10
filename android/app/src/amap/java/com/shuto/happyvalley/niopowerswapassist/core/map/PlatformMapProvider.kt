@@ -1,6 +1,8 @@
 package com.shuto.happyvalley.niopowerswapassist.core.map
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,17 +10,25 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Navigation
+import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -54,6 +64,7 @@ object PlatformMapProvider : PlatformMapEngine {
         val gcjCenter = center
         val gcjLines = polylines
         val gcjPins = pins
+        var zoomScale by remember { mutableFloatStateOf(1f) }
 
         Surface(
             modifier = modifier,
@@ -72,12 +83,16 @@ object PlatformMapProvider : PlatformMapEngine {
                     val maxLat = all.maxOf { it.latitude }
                     val minLon = all.minOf { it.longitude }
                     val maxLon = all.maxOf { it.longitude }
-                    val latSpan = max(maxLat - minLat, 0.002)
-                    val lonSpan = max(maxLon - minLon, 0.002)
+                    val midLat = (minLat + maxLat) / 2.0
+                    val midLon = (minLon + maxLon) / 2.0
+                    val latSpan = max(maxLat - minLat, 0.002) / zoomScale
+                    val lonSpan = max(maxLon - minLon, 0.002) / zoomScale
+                    val viewMinLat = midLat - latSpan / 2.0
+                    val viewMinLon = midLon - lonSpan / 2.0
 
                     fun project(pt: LatLon): Offset {
-                        val nx = ((pt.longitude - minLon) / lonSpan).toFloat().coerceIn(0f, 1f)
-                        val ny = (1.0 - (pt.latitude - minLat) / latSpan).toFloat().coerceIn(0f, 1f)
+                        val nx = ((pt.longitude - viewMinLon) / lonSpan).toFloat().coerceIn(0f, 1f)
+                        val ny = (1.0 - (pt.latitude - viewMinLat) / latSpan).toFloat().coerceIn(0f, 1f)
                         return Offset(nx * size.width, ny * size.height)
                     }
 
@@ -121,6 +136,46 @@ object PlatformMapProvider : PlatformMapEngine {
                             style = MaterialTheme.typography.labelMedium,
                             color = tokens.textPrimary
                         )
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = tokens.surface.copy(alpha = 0.94f),
+                    shadowElevation = 2.dp,
+                    border = if (tokens.cardBorderWidth > 0.dp) BorderStroke(1.dp, tokens.hairline) else null
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clickable { zoomScale = (zoomScale * 1.35f).coerceIn(0.5f, 4f) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = "放大地图",
+                                tint = tokens.textPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        HorizontalDivider(modifier = Modifier.width(22.dp), color = tokens.hairline)
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clickable { zoomScale = (zoomScale / 1.35f).coerceIn(0.5f, 4f) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Remove,
+                                contentDescription = "缩小地图",
+                                tint = tokens.textPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
 

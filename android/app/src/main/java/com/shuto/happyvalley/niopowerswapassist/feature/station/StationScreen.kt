@@ -254,9 +254,12 @@ fun StationScreen(
 
             // Station Summary Card
             item(key = "station_header") {
+                val resolvedDistanceKm = station.distanceKm
+                    ?: state.nearbyStations.firstOrNull { it.stationId == station.stationId }?.straightLineDistanceKm
+                    ?: state.savedStationDistancesKm[station.stationId]
                 StationHeaderCard(
                     station = station,
-                    isLockedStation = state.isUsingSelectedStation,
+                    distanceKm = resolvedDistanceKm,
                     readyCount = state.readyCount,
                     chargingCount = state.chargingCount,
                     occupiedCount = state.occupiedCount,
@@ -335,7 +338,7 @@ fun StationScreen(
 @Composable
 private fun StationHeaderCard(
     station: StationSnapshotUi,
-    isLockedStation: Boolean,
+    distanceKm: Double?,
     readyCount: Int,
     chargingCount: Int,
     occupiedCount: Int,
@@ -358,17 +361,14 @@ private fun StationHeaderCard(
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = tokens.textPrimary
                 )
-                val subtitle = buildList {
-                    add(if (isLockedStation) "已锁定本站" else "自动最近站")
-                    station.distanceKm?.let { add(String.format(Locale.US, "距车 %.1f km", it)) }
-                    add("ID ${station.stationId}")
-                }.joinToString(" · ")
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = tokens.textSecondary,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
+                distanceKm?.let { km ->
+                    Text(
+                        text = String.format(Locale.US, "距车 %.1f km", km),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.textSecondary,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
             }
             NioStatusPill(
                 text = if (station.isScannable) "可换电服务" else "维护/暂停",

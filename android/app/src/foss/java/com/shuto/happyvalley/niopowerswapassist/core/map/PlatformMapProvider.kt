@@ -1,21 +1,33 @@
 package com.shuto.happyvalley.niopowerswapassist.core.map
 
+import android.content.Context
 import android.graphics.Color
+import android.view.MotionEvent
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Navigation
+import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -54,6 +66,19 @@ private data class MapRenderData(
     val polylines: List<MapTrackPolyline>,
     val pins: List<MapPin>
 )
+
+private class MapTouchInterceptorLayout(context: Context) : FrameLayout(context) {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN,
+            MotionEvent.ACTION_POINTER_DOWN,
+            MotionEvent.ACTION_MOVE -> parent?.requestDisallowInterceptTouchEvent(true)
+            MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+}
 
 object PlatformMapProvider : PlatformMapEngine {
     override val engineName: String = "MapLibre (高德中文路网 · GCJ-02)"
@@ -112,6 +137,18 @@ object PlatformMapProvider : PlatformMapEngine {
             val options = MapLibreMapOptions.createFromAttributes(context).textureMode(true)
             MapView(context, options).apply { onCreate(null) }
         }
+        val mapContainer = remember(context, mapView) {
+            (mapView.parent as? ViewGroup)?.removeView(mapView)
+            MapTouchInterceptorLayout(context).apply {
+                addView(
+                    mapView,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+            }
+        }
         var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
         val renderData = remember(center, polylines, pins) {
             MapRenderData(center, polylines, pins)
@@ -139,6 +176,13 @@ object PlatformMapProvider : PlatformMapEngine {
             }
         }
 
+        fun adjustZoom(delta: Double) {
+            mapInstance?.let { map ->
+                val nextZoom = (map.cameraPosition.zoom + delta).coerceIn(3.0, 18.0)
+                map.animateCamera(CameraUpdateFactory.zoomTo(nextZoom), 220)
+            }
+        }
+
         Box(modifier = modifier) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
@@ -147,6 +191,9 @@ object PlatformMapProvider : PlatformMapEngine {
                         mapInstance = map
                         map.uiSettings.isCompassEnabled = false
                         map.uiSettings.isRotateGesturesEnabled = true
+                        map.uiSettings.isZoomGesturesEnabled = true
+                        map.uiSettings.isScrollGesturesEnabled = true
+                        map.uiSettings.isDoubleTapGesturesEnabled = true
                         map.setStyle(Style.Builder().fromJson(AMAP_RASTER_STYLE_JSON)) { style ->
                             val (sIds, lIds) = applyOverlays(style, latestData, trackedSourceIds, trackedLayerIds)
                             trackedSourceIds = sIds
@@ -156,7 +203,7 @@ object PlatformMapProvider : PlatformMapEngine {
                             lastCameraKey = cameraKey(latestData)
                         }
                     }
-                    mapView
+                    mapContainer
                 },
                 update = {
                     val map = mapInstance ?: return@AndroidView
@@ -216,13 +263,53 @@ object PlatformMapProvider : PlatformMapEngine {
 
             Surface(
                 modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = tokens.surface.copy(alpha = 0.94f),
+                shadowElevation = 2.dp,
+                border = if (tokens.cardBorderWidth > 0.dp) BorderStroke(1.dp, tokens.hairline) else null
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clickable { adjustZoom(1.0) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = "放大地图",
+                            tint = tokens.textPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    HorizontalDivider(modifier = Modifier.width(22.dp), color = tokens.hairline)
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clickable { adjustZoom(-1.0) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Remove,
+                            contentDescription = "缩小地图",
+                            tint = tokens.textPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(8.dp),
                 color = tokens.surface.copy(alpha = 0.85f),
                 shape = MaterialTheme.shapes.extraSmall
             ) {
                 Text(
-                    text = "高德路网 · GCJ-02",
+                    text = "高德地图",
                     style = MaterialTheme.typography.labelSmall,
                     color = tokens.textSecondary,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)

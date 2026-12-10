@@ -18,14 +18,14 @@
    - 120Hz Compose Canvas 交互充电曲线（功率 kW / 电压 V / 电流 A / SOC 拖动查看点位）。
    - 行程地图轨迹与速度分布、OSM Nominatim 地点搜索、常用路线收藏、路线规划与车机确认弹窗。
 5. **Android 13–16 原生系统集成**
-   - **Glance 桌面微件**：爱车电量/续航微件、换电站实时库存微件，由 WorkManager 定期/手动刷新。
+   - **Glance 桌面微件**：支持 1×2 / 2×2 / 4×2 响应式尺寸的爱车电量续航微件与换电站实时库存微件，由 WorkManager 定期/手动刷新。
    - **快捷设置磁贴（Quick Settings Tiles）**：一键锁车、开启空调、寻车（点击弹出防误触确认弹窗，杜绝口袋误触）。
    - **实时进度通知与 Android 16 实时更新（Live Updates）**：充电与换电排队自动展示常驻进度条通知；在 Android 16（API 36）自动启用 `NotificationCompat.ProgressStyle` 分段色条与状态栏置顶提升，结束后自动清除。
 
 ## 双地图引擎架构（Flavor）
 
-- **`foss`（默认免费开源构建）**：内置零 Key 的 **MapLibre Android + OpenStreetMap**，直接渲染后端 WGS-84 坐标与 GPS 轨迹，并支持自动完成 WGS-84 → GCJ-02 纠偏后一键拉起手机上的高德地图 App 导航。
-- **`amap`（高德插件槽位）**：保留 WGS-84 ↔ GCJ-02 转换适配层与独立源集，仓库不内置任何商业 API Key。本地如需注入高德 Key，可通过环境变量或 Gradle 属性传入：
+- **`foss`（默认零 Key 免费构建）**：内置 **MapLibre Android + 高德中文路网栅格瓦片（GCJ-02）**，直接对齐国内车况与换电站 GCJ-02 坐标，支持地图 `+`/`-` 比例尺快捷缩放、双指缩放防页面滚动冲突，以及一键拉起高德/百度/腾讯地图外部导航。
+- **`amap`（高德插件槽位）**：保留商业高德 SDK 接入槽位与独立源集，仓库不内置任何商业 API Key。本地如需注入高德 Key，可通过环境变量或 Gradle 属性传入：
 
 ```bash
 AMAP_API_KEY=your_own_amap_key ./gradlew :app:assembleAmapDebug
@@ -33,8 +33,8 @@ AMAP_API_KEY=your_own_amap_key ./gradlew :app:assembleAmapDebug
 
 ## 构建与 CI APK 获取
 
-- GitHub Actions 工作流（`.github/workflows/android.yml`）会在每次推送至 `feat/android-client` 或 `main`（涉及 `android/**` 变更）时自动运行单元测试、Android Lint、`amap` 变体编译检查，并构建 **`android-foss-debug-apk`** 与 **`android-foss-release-apk`**。
-- 从仓库的 **Actions → Android → Artifacts** 下载解压后即可直接在安卓手机上安装（默认可直接覆盖/侧载测试）。
+- GitHub Actions 工作流（`.github/workflows/android.yml`）会在每次推送至 `feat/android-client` 或 `main`（涉及 `android/**` 变更）时自动运行单元测试、Android Lint、`amap` 变体编译检查，并构建 **`android-foss-debug-apk`** 与 **`android-foss-release-apk`**（若配置了仓库签名 Secrets 则自动使用持久正式签名，未配置时回落为 Debug 签名以便本地/个人验证）。
+- 从仓库的 **Actions → Android → Artifacts** 下载解压后即可直接在安卓手机上安装（同签名构建支持保留配置直接覆盖升级）。
 
 ### 本地命令行构建（需 JDK 17 与 Gradle 8.11.1+）
 
