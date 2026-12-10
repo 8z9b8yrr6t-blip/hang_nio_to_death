@@ -22,7 +22,7 @@ object WidgetTextFormatter {
         for (suffix in STATION_SUFFIXES) {
             if (trimmed.endsWith(suffix)) {
                 val stripped = trimmed.removeSuffix(suffix).trim()
-                if (stripped.isNotEmpty()) return stripped
+                return if (stripped.isNotEmpty()) stripped else trimmed
             }
         }
         return trimmed
