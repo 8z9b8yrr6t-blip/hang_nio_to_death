@@ -101,7 +101,7 @@ private fun StationStripContent(
         Column(modifier = GlanceModifier.defaultWeight()) {
             Text(
                 text = station?.stationName ?: "换电站库存",
-                style = TextStyle(color = palette.primaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                style = TextStyle(color = palette.primaryText, fontSize = 12.sp, fontWeight = FontWeight.Medium),
                 maxLines = 1
             )
             Text(

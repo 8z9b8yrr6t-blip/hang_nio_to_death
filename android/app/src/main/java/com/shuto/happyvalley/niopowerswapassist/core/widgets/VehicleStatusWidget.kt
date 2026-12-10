@@ -23,7 +23,8 @@ import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
-import androidx.glance.color.ColorProvider
+import androidx.glance.color.ColorProvider as DayNightColorProvider
+import androidx.glance.unit.ColorProvider
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -67,16 +68,16 @@ internal object WidgetLayoutSupport {
 
     fun palette(isMaterial: Boolean): Palette = Palette(
         background = if (isMaterial) {
-            ColorProvider(day = Color(0xFFEFF3FA), night = Color(0xFF191C22))
+            DayNightColorProvider(day = Color(0xFFEFF3FA), night = Color(0xFF191C22))
         } else {
-            ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF1C2027))
+            DayNightColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF1C2027))
         },
-        primaryText = ColorProvider(day = Color(0xFF191D24), night = Color(0xFFF3F5F8)),
-        secondaryText = ColorProvider(day = Color(0xFF667080), night = Color(0xFF9BA5B4)),
-        readyTint = ColorProvider(day = Color(0xFF26855C), night = Color(0xFF73D19E)),
-        waitTint = ColorProvider(day = Color(0xFFB86924), night = Color(0xFFF2B563)),
-        chipBg = ColorProvider(day = Color(0x1F3D70B8), night = Color(0x2E8FBDF2)),
-        chipContent = ColorProvider(day = Color(0xFF3D70B8), night = Color(0xFF8FBDF2))
+        primaryText = DayNightColorProvider(day = Color(0xFF191D24), night = Color(0xFFF3F5F8)),
+        secondaryText = DayNightColorProvider(day = Color(0xFF667080), night = Color(0xFF9BA5B4)),
+        readyTint = DayNightColorProvider(day = Color(0xFF26855C), night = Color(0xFF73D19E)),
+        waitTint = DayNightColorProvider(day = Color(0xFFB86924), night = Color(0xFFF2B563)),
+        chipBg = DayNightColorProvider(day = Color(0x1F3D70B8), night = Color(0x2E8FBDF2)),
+        chipContent = DayNightColorProvider(day = Color(0xFF3D70B8), night = Color(0xFF8FBDF2))
     )
 
     @Composable
@@ -119,7 +120,7 @@ class VehicleStatusWidget : GlanceAppWidget() {
 
         val accentColor = when {
             dash == null -> palette.chipContent
-            (dash.socPercent ?: 100.0) < 20.0 -> ColorProvider(day = Color(0xFFBD3630), night = Color(0xFFF57D75))
+            (dash.socPercent ?: 100.0) < 20.0 -> DayNightColorProvider(day = Color(0xFFBD3630), night = Color(0xFFF57D75))
             (dash.socPercent ?: 100.0) < 50.0 -> palette.waitTint
             else -> palette.readyTint
         }
@@ -166,7 +167,7 @@ private fun VehicleStripContent(
         Column(modifier = GlanceModifier.defaultWeight()) {
             Text(
                 text = rangeText,
-                style = TextStyle(color = palette.primaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                style = TextStyle(color = palette.primaryText, fontSize = 12.sp, fontWeight = FontWeight.Medium),
                 maxLines = 1
             )
             Text(

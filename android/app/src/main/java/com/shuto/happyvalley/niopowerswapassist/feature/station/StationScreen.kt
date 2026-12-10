@@ -143,6 +143,13 @@ fun StationScreen(
         }
     }
 
+    val quickStations = remember(state.nearbyStations, state.savedStations) {
+        buildList {
+            state.nearbyStations.forEach { add(it.stationId to (it.name ?: it.stationId)) }
+            state.savedStations.forEach { add(it.stationId to it.stationName) }
+        }.distinctBy { it.first }.take(10)
+    }
+
     PullToRefreshBox(
         isRefreshing = state.isLoading,
         onRefresh = viewModel::refreshStation,
@@ -201,13 +208,7 @@ fun StationScreen(
                 }
             }
 
-            val quickStations = remember(state.nearbyStations, state.savedStations) {
-                buildList {
-                    state.nearbyStations.forEach { add(it.stationId to (it.name ?: it.stationId)) }
-                    state.savedStations.forEach { add(it.stationId to it.stationName) }
-                }.distinctBy { it.first }.take(10)
-            }
-            if (state.nearbyStations.isNotEmpty() || state.savedStations.size > 1) {
+            if (quickStations.isNotEmpty() && (state.nearbyStations.isNotEmpty() || state.savedStations.size > 1)) {
                 item(key = "quick_station_chips") {
                     Row(
                         modifier = Modifier

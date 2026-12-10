@@ -536,13 +536,13 @@ private fun VehicleHeroCard(
 
         Spacer(Modifier.height(14.dp))
 
-        val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = imageBytes) {
+        val bitmap = produceState<ImageBitmap?>(initialValue = null, key1 = imageBytes) {
             value = withContext(Dispatchers.Default) {
                 imageBytes?.takeIf { it.isNotEmpty() }?.let {
                     runCatching { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }.getOrNull()
                 }
             }
-        }
+        }.value
         if (bitmap != null) {
             Image(
                 bitmap = bitmap,
