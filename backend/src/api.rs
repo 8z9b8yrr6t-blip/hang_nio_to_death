@@ -1067,13 +1067,15 @@ async fn create_swap_order(
                 name: "Station request template".to_owned(),
                 url: template.url_template.clone(),
                 headers: template.headers.clone(),
+                brand: template.brand.clone(),
             })
         })
         .await?;
-    let provider = provider_template.retarget(
+    let provider = provider_template.retarget_with_token(
         station_id.clone(),
         station_name,
         template.url_template.replace("{station_id}", &station_id),
+        station_template_token(&state, template),
     );
     let coordinates = provider.fetch_coordinates().await?;
     state
@@ -1479,6 +1481,24 @@ async fn nearest_station_live(
     }))
 }
 
+fn station_template_token(
+    state: &AppState,
+    template: &StationTemplateConfig,
+) -> Option<crate::config::SharedBearerToken> {
+    let has_explicit_auth = template
+        .headers
+        .keys()
+        .any(|name| name.eq_ignore_ascii_case("authorization"));
+    if has_explicit_auth {
+        None
+    } else {
+        state
+            .vehicle()
+            .map(|vehicle| vehicle.bearer_token())
+            .or_else(|| template.bearer_token.clone())
+    }
+}
+
 async fn station_live(state: &AppState, station_id: String) -> Result<StationLiveStatus, ApiError> {
     let template = state.station_template.as_ref().ok_or_else(|| ApiError {
         status: StatusCode::SERVICE_UNAVAILABLE,
@@ -1499,13 +1519,15 @@ async fn station_live(state: &AppState, station_id: String) -> Result<StationLiv
                 name: "Station request template".to_owned(),
                 url: template.url_template.clone(),
                 headers: template.headers.clone(),
+                brand: template.brand.clone(),
             })
         })
         .await?;
-    let provider = provider_template.retarget(
+    let provider = provider_template.retarget_with_token(
         station_id.clone(),
         station_name.clone(),
         template.url_template.replace("{station_id}", &station_id),
+        station_template_token(state, template),
     );
     let details = provider.fetch_live_details().await?;
     // Unknown catalogue IDs fall back to the name in the live payload itself.
@@ -2162,6 +2184,7 @@ mod tests {
             region: "cn".into(),
             language: "zh-CN".into(),
             vin_code: None,
+            brand: crate::brand::BrandProfile::nio(),
         })
         .unwrap();
         let (trigger, mut receiver) = tokio::sync::mpsc::channel(1);
@@ -2703,6 +2726,7 @@ mod tests {
             region: "cn".to_owned(),
             language: "zh".to_owned(),
             vin_code: None,
+            brand: crate::brand::BrandProfile::nio(),
         };
         let initial_config = seed.to_vehicle_config("old-token");
         let existing_client = NioVehicleClient::new(initial_config.clone()).unwrap();

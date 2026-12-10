@@ -11,11 +11,7 @@
 
 use std::{env, sync::Arc, time::Duration};
 
-use aes::Aes128;
-use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use cbc::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
 use chrono::Utc;
-use md5::{Digest as _, Md5};
 use reqwest::{Client, StatusCode, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -23,16 +19,14 @@ use tokio::sync::Mutex;
 use url::Url;
 use uuid::Uuid;
 
-use crate::{config::VehicleConfig, provider::StationCoordinates};
+use crate::{
+    brand::BrandProfile,
+    config::VehicleConfig,
+    provider::{StationCoordinates, decrypt_payload_with},
+};
 
-type Aes128CbcDec = cbc::Decryptor<Aes128>;
-
-const APP_ORIGIN: &str = "https://app.nio.com";
 const SCAN_PATH: &str = "/app/api/pe/v1/swap/scan";
 const CREATE_PATH: &str = "/app/api/pe/v1/swap";
-const SIGNING_SALT: &str = "2bc9b00fdcf8f7ded6d77afdd7077e79";
-const RESPONSE_KEY: &[u8; 16] = b"kc1$[41_fpqxeg70";
-const RESPONSE_IV: &[u8; 16] = b"g3QNdti5qCEoFVCj";
 /// Popup configuration key the app sends as `scene` on a plain swap start.
 const CREATE_SCENE: &str = "swap_pop_ups";
 
@@ -122,7 +116,8 @@ impl SwapOrderRuntime {
         let Some(profile) = profile else {
             return Ok(None);
         };
-        let model_type = nonempty_env("NIO_SWAP_MODEL_TYPE").unwrap_or_else(|| "ET5T".to_owned());
+        let model_type = nonempty_env("NIO_SWAP_MODEL_TYPE")
+            .unwrap_or_else(|| profile.brand.default_model_type.clone());
         if !valid_model_component(&model_type) {
             return Err(SwapOrderError::InvalidConfig(
                 "swap vehicle model contains unsupported characters",
@@ -148,13 +143,11 @@ impl SwapOrderRuntime {
                 "target battery capacity level must be 1, 2, or 8",
             ));
         }
+        let user_agent = profile.brand.swap_order_user_agent(&profile.app_version);
         let http = Client::builder()
             .timeout(Duration::from_secs(20))
             .redirect(Policy::none())
-            .user_agent(format!(
-                "NextevCar/{} (independent Rust swap-order client)",
-                profile.app_version
-            ))
+            .user_agent(user_agent)
             .build()
             .map_err(SwapOrderError::Request)?;
         Ok(Some(Self {
@@ -197,7 +190,7 @@ impl SwapOrderClient {
 
         let scan_form = build_scan_form(&station_id, &self.profile.vehicle_id);
         let scan_envelope = self.post_form_once(SCAN_PATH, &scan_form).await?;
-        let _scan_data = decode_data(&scan_envelope)?;
+        let _scan_data = decode_data(&scan_envelope, &self.profile.brand)?;
 
         let create_form = build_create_form(
             &station_id,
@@ -210,7 +203,7 @@ impl SwapOrderClient {
         let envelope = self.post_form_once(CREATE_PATH, &create_form).await?;
         let request_id = envelope.request_id.clone();
         let server_time = envelope.server_time;
-        let data: CreateData = serde_json::from_value(decode_data(&envelope)?)
+        let data: CreateData = serde_json::from_value(decode_data(&envelope, &self.profile.brand)?)
             .map_err(|_| SwapOrderError::InvalidResponse)?;
         validate_order_id(&data.order_id)?;
         Ok(CreateSwapOrderOutcome {
@@ -235,7 +228,14 @@ impl SwapOrderClient {
     ) -> Result<Envelope, SwapOrderError> {
         let query = common_query(&self.profile, Utc::now().timestamp());
         let bearer_token = self.profile.current_bearer_token();
-        let url = signed_url(path, "POST", query, form, &bearer_token)?;
+        let url = signed_url(
+            &self.profile.brand,
+            path,
+            "POST",
+            query,
+            form,
+            &bearer_token,
+        )?;
         let response = self
             .http
             .post(url)
@@ -273,7 +273,7 @@ async fn read_envelope(response: reqwest::Response) -> Result<Envelope, SwapOrde
     Ok(envelope)
 }
 
-fn decode_data(envelope: &Envelope) -> Result<Value, SwapOrderError> {
+fn decode_data(envelope: &Envelope, brand: &BrandProfile) -> Result<Value, SwapOrderError> {
     match envelope.encrypt_type {
         0 => Ok(envelope.data.clone()),
         1 => {
@@ -281,12 +281,9 @@ fn decode_data(envelope: &Envelope) -> Result<Value, SwapOrderError> {
                 .data
                 .as_str()
                 .ok_or(SwapOrderError::InvalidResponse)?;
-            let ciphertext = BASE64
-                .decode(encoded)
-                .map_err(|_| SwapOrderError::Decryption)?;
-            let plaintext = Aes128CbcDec::new(RESPONSE_KEY.into(), RESPONSE_IV.into())
-                .decrypt_padded_vec_mut::<Pkcs7>(&ciphertext)
-                .map_err(|_| SwapOrderError::Decryption)?;
+            let plaintext =
+                decrypt_payload_with(encoded, &brand.response_aes_key, &brand.response_aes_iv)
+                    .map_err(|_| SwapOrderError::Decryption)?;
             serde_json::from_slice(&plaintext).map_err(|_| SwapOrderError::InvalidResponse)
         }
         _ => Err(SwapOrderError::InvalidResponse),
@@ -345,14 +342,20 @@ fn common_query(profile: &VehicleConfig, timestamp: i64) -> Vec<(String, String)
 }
 
 fn signed_url(
+    brand: &BrandProfile,
     path: &str,
     method: &str,
-    query: Vec<(String, String)>,
+    mut query: Vec<(String, String)>,
     form: &[(String, String)],
     bearer_token: &str,
 ) -> Result<Url, SwapOrderError> {
     if !path.starts_with('/') || path.contains('?') || path.contains('#') {
         return Err(SwapOrderError::InvalidUrl);
+    }
+    if let Some((key, value)) = brand.sign_hash_type.query_param()
+        && !query.iter().any(|(name, _)| name.eq_ignore_ascii_case(key))
+    {
+        query.push((key.to_owned(), value.to_owned()));
     }
     let encoded_query = query
         .iter()
@@ -373,11 +376,11 @@ fn signed_url(
         method.to_uppercase(),
         path,
         canonical.join("&"),
-        SIGNING_SALT,
+        brand.signing_salt,
         bearer_token
     );
-    let signature = format!("{:x}", Md5::digest(material.as_bytes()));
-    let mut url = Url::parse(APP_ORIGIN).map_err(|_| SwapOrderError::InvalidUrl)?;
+    let signature = brand.sign_hash_type.digest_hex(&material);
+    let mut url = Url::parse(&brand.app_origin).map_err(|_| SwapOrderError::InvalidUrl)?;
     url.set_path(path);
     url.query_pairs_mut()
         .extend_pairs(query)
@@ -455,6 +458,7 @@ mod tests {
             region: "cn".to_owned(),
             language: "zh_cn".to_owned(),
             vin_code: None,
+            brand: BrandProfile::nio(),
         }
     }
 
@@ -471,10 +475,26 @@ mod tests {
             ("target_battery_cap_level".to_owned(), "1".to_owned()),
             ("vehicleId".to_owned(), "vehicle-1".to_owned()),
         ];
-        let first = signed_url(CREATE_PATH, "POST", query.clone(), &form, "test-token").unwrap();
+        let first = signed_url(
+            &profile.brand,
+            CREATE_PATH,
+            "POST",
+            query.clone(),
+            &form,
+            "test-token",
+        )
+        .unwrap();
         let mut changed = form.clone();
         changed[0].1 = "39.0".to_owned();
-        let second = signed_url(CREATE_PATH, "POST", query, &changed, "test-token").unwrap();
+        let second = signed_url(
+            &profile.brand,
+            CREATE_PATH,
+            "POST",
+            query,
+            &changed,
+            "test-token",
+        )
+        .unwrap();
         let signature = |url: &Url| {
             url.query_pairs()
                 .find(|(name, _)| name == "sign")
@@ -616,12 +636,17 @@ mod tests {
 
     #[test]
     fn decrypts_encrypted_scan_data() {
-        use cbc::cipher::BlockEncryptMut;
+        use aes::Aes128;
+        use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+        use cbc::cipher::{BlockEncryptMut, KeyIvInit, block_padding::Pkcs7};
         type Aes128CbcEnc = cbc::Encryptor<Aes128>;
 
         let plaintext = br#"{"status":"ready"}"#;
-        let ciphertext = Aes128CbcEnc::new(RESPONSE_KEY.into(), RESPONSE_IV.into())
-            .encrypt_padded_vec_mut::<Pkcs7>(plaintext);
+        let ciphertext = Aes128CbcEnc::new(
+            (&crate::brand::NIO_RESPONSE_AES_KEY).into(),
+            (&crate::brand::NIO_RESPONSE_AES_IV).into(),
+        )
+        .encrypt_padded_vec_mut::<Pkcs7>(plaintext);
         let envelope = Envelope {
             result_code: "success".to_owned(),
             data: Value::String(BASE64.encode(ciphertext)),
@@ -631,7 +656,10 @@ mod tests {
             display_msg: None,
             debug_msg: None,
         };
-        assert_eq!(decode_data(&envelope).unwrap()["status"], "ready");
+        assert_eq!(
+            decode_data(&envelope, &BrandProfile::nio()).unwrap()["status"],
+            "ready"
+        );
     }
 
     #[test]
@@ -649,7 +677,8 @@ mod tests {
             }
         }))
         .unwrap();
-        let data: CreateData = serde_json::from_value(decode_data(&envelope).unwrap()).unwrap();
+        let data: CreateData =
+            serde_json::from_value(decode_data(&envelope, &BrandProfile::nio()).unwrap()).unwrap();
         assert_eq!(data.order_id, "825393300000000001");
         assert_eq!(data.battery_cap_level, Some(0));
         assert_eq!(data.target_battery_cap_level, Some(0));
