@@ -31,7 +31,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.shuto.happyvalley.niopowerswapassist.BuildConfig
 import com.shuto.happyvalley.niopowerswapassist.core.designsystem.LocalNioTokens
-import com.shuto.happyvalley.niopowerswapassist.core.domain.CoordTransform
 import com.shuto.happyvalley.niopowerswapassist.core.domain.ExternalNavigation
 import com.shuto.happyvalley.niopowerswapassist.core.domain.LatLon
 import java.util.Locale
@@ -52,15 +51,9 @@ object PlatformMapProvider : PlatformMapEngine {
     ) {
         val tokens = LocalNioTokens.current
         val context = LocalContext.current
-        val gcjCenter = remember(center) { center?.let { CoordTransform.wgs84ToGcj02(it.latitude, it.longitude) } }
-        val gcjLines = remember(polylines) {
-            polylines.map { line ->
-                line.copy(points = line.points.map { CoordTransform.wgs84ToGcj02(it.latitude, it.longitude) })
-            }
-        }
-        val gcjPins = remember(pins) {
-            pins.map { pin -> pin.copy(position = CoordTransform.wgs84ToGcj02(pin.position.latitude, pin.position.longitude)) }
-        }
+        val gcjCenter = center
+        val gcjLines = polylines
+        val gcjPins = pins
 
         Surface(
             modifier = modifier,
@@ -141,8 +134,8 @@ object PlatformMapProvider : PlatformMapEngine {
                             onClick = {
                                 ExternalNavigation.openExternalMap(
                                     context = context,
-                                    wgsLat = focusCoord.latitude,
-                                    wgsLon = focusCoord.longitude,
+                                    latitude = focusCoord.latitude,
+                                    longitude = focusCoord.longitude,
                                     label = pins.firstOrNull()?.title ?: "车辆位置",
                                     startNavigation = true
                                 )

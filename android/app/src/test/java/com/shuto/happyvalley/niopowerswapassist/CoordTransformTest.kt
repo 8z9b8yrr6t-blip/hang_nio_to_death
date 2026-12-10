@@ -1,5 +1,6 @@
 package com.shuto.happyvalley.niopowerswapassist
 
+import com.shuto.happyvalley.niopowerswapassist.core.domain.CoordSystem
 import com.shuto.happyvalley.niopowerswapassist.core.domain.CoordTransform
 import com.shuto.happyvalley.niopowerswapassist.core.domain.ExternalNavigation
 import org.junit.Assert.assertEquals
@@ -64,5 +65,24 @@ class CoordTransformTest {
 
         val webUri = ExternalNavigation.buildAmapWebFallbackUrl(gcj, "车辆位置")
         assertTrue(webUri.startsWith("https://uri.amap.com/marker?position=${gcj.longitude},${gcj.latitude}"))
+    }
+
+    @Test
+    fun resolveTargetsRespectsGcj02AndWgs84Inputs() {
+        val gcjLat = 39.065025
+        val gcjLon = 117.625325
+
+        // Default GCJ02 mode passes GCJ-02 straight to Amap (no double shift), while converting geo: to WGS-84
+        val (amapTarget, geoTarget) = ExternalNavigation.resolveTargets(gcjLat, gcjLon, CoordSystem.GCJ02)
+        assertEquals(gcjLat, amapTarget.latitude, 1e-9)
+        assertEquals(gcjLon, amapTarget.longitude, 1e-9)
+        val shiftToWgs = CoordTransform.haversineMeters(gcjLat, gcjLon, geoTarget.latitude, geoTarget.longitude)
+        assertTrue(shiftToWgs in 100.0..1000.0)
+
+        // WGS84 mode converts WGS-84 to GCJ-02 for Amap and keeps WGS-84 for geo:
+        val (shiftedAmap, unshiftedGeo) = ExternalNavigation.resolveTargets(geoTarget.latitude, geoTarget.longitude, CoordSystem.WGS84)
+        assertTrue(CoordTransform.haversineMeters(gcjLat, gcjLon, shiftedAmap.latitude, shiftedAmap.longitude) < 2.0)
+        assertEquals(geoTarget.latitude, unshiftedGeo.latitude, 1e-9)
+        assertEquals(geoTarget.longitude, unshiftedGeo.longitude, 1e-9)
     }
 }

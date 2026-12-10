@@ -334,7 +334,7 @@ data class NearbyStationResult(
     val source: String = "",
     val coverage: String = "",
     @SerialName("fetched_at") val fetchedAt: String = "",
-    @SerialName("viewport_screen_ratio") val viewportScreenRatio: Int = 0,
+    @SerialName("viewport_screen_ratio") val viewportScreenRatio: Double = 0.0,
     @SerialName("viewport_zoom_level") val viewportZoomLevel: Int = 0,
     val stations: List<NearbyStation> = emptyList()
 )

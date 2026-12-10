@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 data class StationUiState(
     val isConfigured: Boolean = false,
@@ -35,7 +36,10 @@ data class StationUiState(
     val savedStations: List<SwapStation> = emptyList(),
     val searchQuery: String = "",
     val searchResults: List<SwapStationSearchItem> = emptyList(),
+    val searchSource: String? = null,
+    val hasSearched: Boolean = false,
     val nearbyStations: List<NearbyStation> = emptyList(),
+    val hasLoadedNearby: Boolean = false,
     val energyEstimate: StraightLineEnergyEstimate? = null,
     val isEstimatingEnergy: Boolean = false,
     val isLoading: Boolean = false,
@@ -43,7 +47,8 @@ data class StationUiState(
     val isLoadingNearby: Boolean = false,
     val isCreatingOrder: Boolean = false,
     val createdOrder: CreateSwapOrderOutcome? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val pickerErrorMessage: String? = null
 )
 
 class StationViewModel(
@@ -53,7 +58,10 @@ class StationViewModel(
     private data class LocalState(
         val searchQuery: String = "",
         val searchResults: List<SwapStationSearchItem> = emptyList(),
+        val searchSource: String? = null,
+        val hasSearched: Boolean = false,
         val nearbyStations: List<NearbyStation> = emptyList(),
+        val hasLoadedNearby: Boolean = false,
         val energyEstimate: StraightLineEnergyEstimate? = null,
         val isEstimatingEnergy: Boolean = false,
         val isLoading: Boolean = false,
@@ -61,10 +69,12 @@ class StationViewModel(
         val isLoadingNearby: Boolean = false,
         val isCreatingOrder: Boolean = false,
         val createdOrder: CreateSwapOrderOutcome? = null,
-        val errorMessage: String? = null
+        val errorMessage: String? = null,
+        val pickerErrorMessage: String? = null
     )
 
     private val localState = MutableStateFlow(LocalState())
+    private var lastStationRefreshMs: Long = 0L
 
     val uiState: StateFlow<StationUiState> = combine(
         repository.configStore.configFlow,
@@ -97,7 +107,10 @@ class StationViewModel(
             savedStations = saved,
             searchQuery = local.searchQuery,
             searchResults = local.searchResults,
+            searchSource = local.searchSource,
+            hasSearched = local.hasSearched,
             nearbyStations = local.nearbyStations,
+            hasLoadedNearby = local.hasLoadedNearby,
             energyEstimate = local.energyEstimate,
             isEstimatingEnergy = local.isEstimatingEnergy,
             isLoading = local.isLoading,
@@ -105,12 +118,14 @@ class StationViewModel(
             isLoadingNearby = local.isLoadingNearby,
             isCreatingOrder = local.isCreatingOrder,
             createdOrder = local.createdOrder,
-            errorMessage = local.errorMessage
+            errorMessage = local.errorMessage,
+            pickerErrorMessage = local.pickerErrorMessage
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StationUiState())
 
     fun ensureLoaded() {
-        if (repository.activeStation.value == null) {
+        val stale = (System.currentTimeMillis() - lastStationRefreshMs) > 60_000L
+        if (repository.activeStation.value == null || stale) {
             refreshStation()
         }
         viewModelScope.launch {
@@ -118,11 +133,24 @@ class StationViewModel(
         }
     }
 
+    fun onPickerOpened() {
+        viewModelScope.launch {
+            runCatching { repository.loadSavedStations() }
+        }
+        val local = localState.value
+        if (local.nearbyStations.isEmpty() && !local.isLoadingNearby && repository.dashboard.value?.location != null) {
+            loadNearbyAroundVehicle()
+        }
+    }
+
     fun refreshStation() {
         viewModelScope.launch {
             localState.update { it.copy(isLoading = true, errorMessage = null, energyEstimate = null) }
             runCatching { repository.refreshCurrentStation() }
-                .onSuccess { localState.update { it.copy(isLoading = false) } }
+                .onSuccess {
+                    lastStationRefreshMs = System.currentTimeMillis()
+                    localState.update { it.copy(isLoading = false) }
+                }
                 .onFailure { err ->
                     localState.update { it.copy(isLoading = false, errorMessage = err.message ?: "加载换电站失败") }
                 }
@@ -131,9 +159,13 @@ class StationViewModel(
 
     fun switchToNearest() {
         viewModelScope.launch {
-            localState.update { it.copy(isLoading = true, errorMessage = null, energyEstimate = null) }
+            localState.update { it.copy(isLoading = true, errorMessage = null, pickerErrorMessage = null, energyEstimate = null) }
             runCatching { repository.selectNearestStation() }
-                .onSuccess { localState.update { it.copy(isLoading = false) } }
+                .onSuccess {
+                    lastStationRefreshMs = System.currentTimeMillis()
+                    localState.update { it.copy(isLoading = false) }
+                    launch { runCatching { repository.loadSavedStations() } }
+                }
                 .onFailure { err ->
                     localState.update { it.copy(isLoading = false, errorMessage = err.message ?: "获取最近换电站失败") }
                 }
@@ -142,9 +174,13 @@ class StationViewModel(
 
     fun selectStation(stationId: String) {
         viewModelScope.launch {
-            localState.update { it.copy(isLoading = true, errorMessage = null, energyEstimate = null) }
+            localState.update { it.copy(isLoading = true, errorMessage = null, pickerErrorMessage = null, energyEstimate = null) }
             runCatching { repository.selectStationById(stationId) }
-                .onSuccess { localState.update { it.copy(isLoading = false) } }
+                .onSuccess {
+                    lastStationRefreshMs = System.currentTimeMillis()
+                    localState.update { it.copy(isLoading = false) }
+                    launch { runCatching { repository.loadSavedStations() } }
+                }
                 .onFailure { err ->
                     localState.update { it.copy(isLoading = false, errorMessage = err.message ?: "切换站点失败") }
                 }
@@ -163,13 +199,39 @@ class StationViewModel(
         val query = localState.value.searchQuery.trim()
         if (query.isEmpty()) return
         viewModelScope.launch {
-            localState.update { it.copy(isSearching = true, errorMessage = null) }
+            localState.update { it.copy(isSearching = true, pickerErrorMessage = null) }
             runCatching { repository.searchStations(query) }
                 .onSuccess { res ->
-                    localState.update { it.copy(isSearching = false, searchResults = res.stations) }
+                    val matchedNearby = localState.value.nearbyStations
+                        .filter { station -> station.name?.contains(query, ignoreCase = true) == true }
+                        .map { station ->
+                            SwapStationSearchItem(
+                                stationId = station.stationId,
+                                name = station.name ?: station.stationId,
+                                address = String.format(Locale.US, "车旁周边 · 约 %.1f km", station.straightLineDistanceKm),
+                                latitude = station.latitude,
+                                longitude = station.longitude
+                            )
+                        }
+                    val merged = (res.stations + matchedNearby).distinctBy { it.stationId }
+                    localState.update {
+                        it.copy(
+                            isSearching = false,
+                            searchResults = merged,
+                            searchSource = res.source,
+                            hasSearched = true
+                        )
+                    }
+                    launch { runCatching { repository.loadSavedStations() } }
                 }
                 .onFailure { err ->
-                    localState.update { it.copy(isSearching = false, errorMessage = err.message ?: "搜索换电站失败") }
+                    localState.update {
+                        it.copy(
+                            isSearching = false,
+                            hasSearched = true,
+                            pickerErrorMessage = err.message ?: "搜索换电站失败"
+                        )
+                    }
                 }
         }
     }
@@ -177,17 +239,29 @@ class StationViewModel(
     fun loadNearbyAroundVehicle() {
         val pos = repository.dashboard.value?.location
         if (pos == null) {
-            localState.update { it.copy(errorMessage = "当前车辆暂无坐标，无法检索周边换电站") }
+            localState.update { it.copy(pickerErrorMessage = "当前车辆暂无坐标，无法检索周边换电站") }
             return
         }
         viewModelScope.launch {
-            localState.update { it.copy(isLoadingNearby = true, errorMessage = null) }
+            localState.update { it.copy(isLoadingNearby = true, pickerErrorMessage = null) }
             runCatching { repository.loadNearbyStations(pos.latitude, pos.longitude) }
                 .onSuccess { res ->
-                    localState.update { it.copy(isLoadingNearby = false, nearbyStations = res.stations) }
+                    localState.update {
+                        it.copy(
+                            isLoadingNearby = false,
+                            nearbyStations = res.stations,
+                            hasLoadedNearby = true
+                        )
+                    }
                 }
                 .onFailure { err ->
-                    localState.update { it.copy(isLoadingNearby = false, errorMessage = err.message ?: "获取周边站点失败") }
+                    localState.update {
+                        it.copy(
+                            isLoadingNearby = false,
+                            hasLoadedNearby = true,
+                            pickerErrorMessage = err.message ?: "获取周边站点失败"
+                        )
+                    }
                 }
         }
     }

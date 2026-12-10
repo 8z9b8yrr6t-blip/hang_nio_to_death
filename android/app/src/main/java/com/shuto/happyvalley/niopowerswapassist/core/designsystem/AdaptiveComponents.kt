@@ -88,28 +88,39 @@ fun NioCard(
         BorderStroke(tokens.cardBorderWidth, tokens.hairline)
     } else null
 
+    val cardModifier = modifier.fillMaxWidth()
+
+    if (onClick == null) {
+        Surface(
+            modifier = cardModifier,
+            shape = shape,
+            color = resolvedBg,
+            border = border,
+            shadowElevation = tokens.cardElevation,
+            tonalElevation = if (tokens.designStyle == AppDesignStyle.MATERIAL_YOU) 2.dp else 0.dp
+        ) {
+            Column(modifier = Modifier.padding(contentPadding), content = content)
+        }
+        return
+    }
+
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (onClick != null && isPressed) 0.975f else 1f,
+        targetValue = if (isPressed) 0.975f else 1f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
         label = "cardScale"
     )
 
-    val cardModifier = modifier
-        .fillMaxWidth()
-        .scale(scale)
-
     Surface(
-        modifier = cardModifier.then(
-            if (onClick != null) {
-                Modifier.clip(shape).clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onClick = onClick
-                )
-            } else Modifier
-        ),
+        modifier = cardModifier
+            .scale(scale)
+            .clip(shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
         shape = shape,
         color = resolvedBg,
         border = border,
@@ -159,7 +170,8 @@ fun NioStatusPill(
     tint: Color,
     icon: ImageVector? = null,
     pulsing: Boolean = false,
-    onClick: (() -> Unit)? = null
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
 ) {
     val tokens = LocalNioTokens.current
     val bg by animateColorAsState(
@@ -170,8 +182,11 @@ fun NioStatusPill(
         },
         label = "pillBg"
     )
+    val surfaceModifier = modifier.height(28.dp).let { base ->
+        if (onClick != null) base.clip(CircleShape).clickable(onClick = onClick) else base
+    }
     Surface(
-        modifier = if (onClick != null) Modifier.clip(CircleShape).clickable(onClick = onClick) else Modifier,
+        modifier = surfaceModifier,
         shape = CircleShape,
         color = bg,
         border = if (tokens.designStyle == AppDesignStyle.CLASSIC) {
@@ -179,9 +194,9 @@ fun NioStatusPill(
         } else null
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
         ) {
             if (pulsing) {
                 LivePulseDot(color = tint, isPulsing = true, size = 6.dp)
@@ -198,6 +213,7 @@ fun NioStatusPill(
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = tint,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -249,7 +265,7 @@ fun LivePulseDot(
     isPulsing: Boolean = true
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val pulseFraction by infiniteTransition.animateFloat(
+    val pulseFractionState = infiniteTransition.animateFloat(
         initialValue = 0.55f,
         targetValue = 1.6f,
         animationSpec = infiniteRepeatable(
@@ -258,7 +274,7 @@ fun LivePulseDot(
         ),
         label = "pulseScale"
     )
-    val pulseAlpha by infiniteTransition.animateFloat(
+    val pulseAlphaState = infiniteTransition.animateFloat(
         initialValue = 0.7f,
         targetValue = 0f,
         animationSpec = infiniteRepeatable(
@@ -275,8 +291,8 @@ fun LivePulseDot(
         if (isPulsing) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 drawCircle(
-                    color = color.copy(alpha = pulseAlpha * 0.45f),
-                    radius = (size.toPx() / 2f) * pulseFraction
+                    color = color.copy(alpha = pulseAlphaState.value * 0.45f),
+                    radius = (size.toPx() / 2f) * pulseFractionState.value
                 )
             }
         }

@@ -115,7 +115,6 @@ fun NioAssistRoot(container: AppContainer) {
     val routeVm: RouteViewModel = viewModel(factory = RouteViewModel.Factory(container.repository))
     val settingsVm: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory(container.repository))
 
-    val vehicleUiState by vehicleVm.uiState.collectAsStateWithLifecycle()
     var showControlSheet by remember { mutableStateOf(false) }
 
     NioAssistTheme(
@@ -124,6 +123,7 @@ fun NioAssistRoot(container: AppContainer) {
     ) {
         val tokens = LocalNioTokens.current
         if (showControlSheet) {
+            val vehicleUiState by vehicleVm.uiState.collectAsStateWithLifecycle()
             ModalBottomSheet(onDismissRequest = { showControlSheet = false }) {
                 VehicleControlSheetContent(
                     state = vehicleUiState,

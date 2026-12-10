@@ -8,6 +8,8 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+
 val releaseKeystorePath = System.getenv("RELEASE_KEYSTORE_PATH")
     ?.takeIf { it.isNotBlank() && file(it).exists() }
 
@@ -19,8 +21,8 @@ android {
         applicationId = "com.shuto.happyvalley.niopowerswapassist"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0.0"
+        versionCode = ciRunNumber?.let { 100 + it } ?: 3
+        versionName = "1.0.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

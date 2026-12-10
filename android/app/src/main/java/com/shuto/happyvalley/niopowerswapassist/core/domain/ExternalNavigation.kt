@@ -7,20 +7,46 @@ import android.net.Uri
 import android.widget.Toast
 import java.net.URLEncoder
 
+enum class CoordSystem {
+    GCJ02,
+    WGS84
+}
+
 object ExternalNavigation {
 
     /**
-     * Opens Amap directly if installed (using GCJ-02 converted from backend WGS-84),
-     * falling back through Baidu, Tencent, standard `geo:`, and Amap Web fallback.
+     * Resolves backend coordinates into `(gcj02ForDomesticApps, wgs84ForGeoUri)`.
+     * NIO/ONVO CN backend returns GCJ-02 coordinates by default.
+     */
+    internal fun resolveTargets(
+        latitude: Double,
+        longitude: Double,
+        coordSystem: CoordSystem
+    ): Pair<LatLon, LatLon> {
+        val gcj = when (coordSystem) {
+            CoordSystem.GCJ02 -> LatLon(latitude, longitude)
+            CoordSystem.WGS84 -> CoordTransform.wgs84ToGcj02(latitude, longitude)
+        }
+        val wgs = when (coordSystem) {
+            CoordSystem.WGS84 -> LatLon(latitude, longitude)
+            CoordSystem.GCJ02 -> CoordTransform.gcj02ToWgs84(latitude, longitude)
+        }
+        return gcj to wgs
+    }
+
+    /**
+     * Opens Amap directly if installed (passing GCJ-02 directly when backend already provides GCJ-02),
+     * falling back through Baidu, Tencent, standard `geo:` (WGS-84), and Amap Web fallback.
      */
     fun openExternalMap(
         context: Context,
-        wgsLat: Double,
-        wgsLon: Double,
+        latitude: Double,
+        longitude: Double,
         label: String,
-        startNavigation: Boolean = false
+        startNavigation: Boolean = false,
+        coordSystem: CoordSystem = CoordSystem.GCJ02
     ) {
-        val gcj = CoordTransform.wgs84ToGcj02(wgsLat, wgsLon)
+        val (gcj, wgs) = resolveTargets(latitude, longitude, coordSystem)
 
         val candidates = listOf(
             Intent(Intent.ACTION_VIEW, Uri.parse(buildAmapUriString(gcj, label, startNavigation))).apply {
@@ -35,7 +61,7 @@ object ExternalNavigation {
                 setPackage("com.tencent.map")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             },
-            Intent(Intent.ACTION_VIEW, Uri.parse(buildGeoUriString(gcj, label))).apply {
+            Intent(Intent.ACTION_VIEW, Uri.parse(buildGeoUriString(wgs, label))).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             },
             Intent(Intent.ACTION_VIEW, Uri.parse(buildAmapWebFallbackUrl(gcj, label))).apply {

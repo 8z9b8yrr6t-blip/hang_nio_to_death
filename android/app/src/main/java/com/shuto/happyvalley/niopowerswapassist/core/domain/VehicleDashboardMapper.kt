@@ -170,6 +170,7 @@ object VehicleDashboardMapper {
         "black" -> "深空黑"
         "grey", "gray", "tech_grey" -> "星灰"
         "silver" -> "银河银"
+        "moon_silver" -> "辰辉银"
         "blue" -> "深空蓝"
         "red" -> "宇航红"
         else -> raw

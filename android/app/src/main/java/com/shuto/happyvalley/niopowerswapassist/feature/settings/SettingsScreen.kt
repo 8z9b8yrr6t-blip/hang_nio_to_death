@@ -57,6 +57,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.shuto.happyvalley.niopowerswapassist.BuildConfig
 import com.shuto.happyvalley.niopowerswapassist.core.designsystem.AppDesignStyle
 import com.shuto.happyvalley.niopowerswapassist.core.designsystem.LocalNioTokens
 import com.shuto.happyvalley.niopowerswapassist.core.designsystem.NioCard
@@ -393,6 +394,7 @@ fun SettingsScreen(
                     subtitle = diag
                 )
                 Spacer(Modifier.height(10.dp))
+                NioMetricRow("应用版本", "${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})")
                 NioMetricRow("地图引擎", PlatformMapProvider.engineName)
                 NioMetricRow("SSE 实时流状态", state.sseStatus.title)
                 if (!state.sseLastEventName.isNullOrBlank()) {

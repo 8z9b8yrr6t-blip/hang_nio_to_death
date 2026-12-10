@@ -175,7 +175,7 @@ fun RouteSendScreen(
             NioCard {
                 NioSectionHeader(
                     title = "路线编排",
-                    subtitle = "坐标系兼容 WGS-84，可组合起点 / 途经点 / 目的地",
+                    subtitle = "坐标自动对齐车机，可组合起点 / 途经点 / 目的地",
                     trailing = {
                         NioStatusPill(
                             text = if (state.customOrigin == null) "车位出发" else "自定义起点",

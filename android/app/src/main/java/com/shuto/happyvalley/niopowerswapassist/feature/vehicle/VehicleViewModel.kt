@@ -11,10 +11,12 @@ import com.shuto.happyvalley.niopowerswapassist.core.network.ActiveServiceOrder
 import com.shuto.happyvalley.niopowerswapassist.core.network.BackendEventStreamStatus
 import com.shuto.happyvalley.niopowerswapassist.core.network.VehicleChargingSamplePage
 import com.shuto.happyvalley.niopowerswapassist.data.AppRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -61,7 +63,7 @@ class VehicleViewModel(
         repository.activeOrders,
         repository.vehicleImageBytes,
         repository.chargingCurrent,
-        repository.vehicleHistory.map { VehiclePathBuilder.buildSegments(it) },
+        repository.vehicleHistory.map { VehiclePathBuilder.buildSegments(it) }.flowOn(Dispatchers.Default),
         repository.sseStatus,
         repository.lastSyncAtMs,
         localState

@@ -32,6 +32,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.shuto.happyvalley.niopowerswapassist.core.designsystem.LocalNioTokens
+import com.shuto.happyvalley.niopowerswapassist.core.domain.CoordTransform
 import com.shuto.happyvalley.niopowerswapassist.core.domain.ExternalNavigation
 import com.shuto.happyvalley.niopowerswapassist.core.domain.LatLon
 import org.maplibre.android.MapLibre
@@ -39,6 +40,7 @@ import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.CircleLayer
@@ -55,7 +57,7 @@ private data class MapRenderData(
 )
 
 object PlatformMapProvider : PlatformMapEngine {
-    override val engineName: String = "MapLibre (OSM / WGS-84)"
+    override val engineName: String = "MapLibre (OSM · GCJ-02 自动校准)"
     override val isCommercialKeyConfigured: Boolean = true
 
     private const val OSM_STYLE_JSON = """
@@ -101,15 +103,30 @@ object PlatformMapProvider : PlatformMapEngine {
 
         val mapView = remember(context) {
             MapLibre.getInstance(context.applicationContext)
-            MapView(context).apply { onCreate(null) }
+            val options = MapLibreMapOptions.createFromAttributes(context).textureMode(true)
+            MapView(context, options).apply { onCreate(null) }
         }
         var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
-        val renderData = remember(center, polylines, pins) {
-            MapRenderData(center, polylines, pins)
+        val wgsCenter = remember(center) {
+            center?.let { CoordTransform.gcj02ToWgs84(it.latitude, it.longitude) }
+        }
+        val wgsLines = remember(polylines) {
+            polylines.map { line ->
+                line.copy(points = line.points.map { CoordTransform.gcj02ToWgs84(it.latitude, it.longitude) })
+            }
+        }
+        val wgsPins = remember(pins) {
+            pins.map { pin ->
+                pin.copy(position = CoordTransform.gcj02ToWgs84(pin.position.latitude, pin.position.longitude))
+            }
+        }
+        val renderData = remember(wgsCenter, wgsLines, wgsPins) {
+            MapRenderData(wgsCenter, wgsLines, wgsPins)
         }
         val latestData by rememberUpdatedState(renderData)
         var trackedLayerIds by remember { mutableStateOf(listOf<String>()) }
         var trackedSourceIds by remember { mutableStateOf(listOf<String>()) }
+        var lastAppliedData by remember { mutableStateOf<MapRenderData?>(null) }
         var lastCameraKey by remember { mutableStateOf<String?>(null) }
 
         DisposableEffect(lifecycleOwner, mapView) {
@@ -141,6 +158,7 @@ object PlatformMapProvider : PlatformMapEngine {
                             val (sIds, lIds) = applyOverlays(style, latestData, trackedSourceIds, trackedLayerIds)
                             trackedSourceIds = sIds
                             trackedLayerIds = lIds
+                            lastAppliedData = latestData
                             fitCamera(map, latestData)
                             lastCameraKey = cameraKey(latestData)
                         }
@@ -149,10 +167,12 @@ object PlatformMapProvider : PlatformMapEngine {
                 },
                 update = {
                     val map = mapInstance ?: return@AndroidView
+                    if (renderData == lastAppliedData) return@AndroidView
                     map.getStyle { style ->
                         val (sIds, lIds) = applyOverlays(style, renderData, trackedSourceIds, trackedLayerIds)
                         trackedSourceIds = sIds
                         trackedLayerIds = lIds
+                        lastAppliedData = renderData
                         val nextKey = cameraKey(renderData)
                         if (nextKey != lastCameraKey) {
                             fitCamera(map, renderData)
@@ -162,7 +182,7 @@ object PlatformMapProvider : PlatformMapEngine {
                 }
             )
 
-            // Attribution pill & interactive action buttons
+            // Attribution pill & interactive action buttons (focusCoord keeps raw GCJ-02 for domestic navigation)
             val focusCoord = center ?: pins.firstOrNull()?.position ?: polylines.firstOrNull()?.points?.firstOrNull()
             Row(
                 modifier = Modifier
@@ -176,8 +196,8 @@ object PlatformMapProvider : PlatformMapEngine {
                         onClick = {
                             ExternalNavigation.openExternalMap(
                                 context = context,
-                                wgsLat = focusCoord.latitude,
-                                wgsLon = focusCoord.longitude,
+                                latitude = focusCoord.latitude,
+                                longitude = focusCoord.longitude,
                                 label = pins.firstOrNull()?.title ?: "车辆位置"
                             )
                         },
@@ -209,7 +229,7 @@ object PlatformMapProvider : PlatformMapEngine {
                 shape = MaterialTheme.shapes.extraSmall
             ) {
                 Text(
-                    text = "© OSM · WGS-84",
+                    text = "© OSM · 已校准",
                     style = MaterialTheme.typography.labelSmall,
                     color = tokens.textSecondary,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)

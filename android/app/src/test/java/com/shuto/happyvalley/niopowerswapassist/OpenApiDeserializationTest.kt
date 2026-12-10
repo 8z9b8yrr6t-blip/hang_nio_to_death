@@ -3,6 +3,7 @@ package com.shuto.happyvalley.niopowerswapassist
 import com.shuto.happyvalley.niopowerswapassist.core.domain.VehicleBrand
 import com.shuto.happyvalley.niopowerswapassist.core.domain.VehicleDashboardMapper
 import com.shuto.happyvalley.niopowerswapassist.core.network.BackendJson
+import com.shuto.happyvalley.niopowerswapassist.core.network.NearbyStationResult
 import com.shuto.happyvalley.niopowerswapassist.core.network.StationLiveResponse
 import com.shuto.happyvalley.niopowerswapassist.core.network.UpstreamVehicleStatusResponse
 import com.shuto.happyvalley.niopowerswapassist.core.network.VehicleProfile
@@ -94,5 +95,34 @@ class OpenApiDeserializationTest {
         assertEquals(2, parsed.batteryReadiness.size)
         assertEquals(60.0, parsed.batteryReadiness[0].capacityKwh!!, 0.01)
         assertEquals(85.0, parsed.batteryReadiness[1].capacityKwh!!, 0.01)
+    }
+
+    @Test
+    fun decodesNearbyStationResultWithFloatScreenRatio() {
+        val json = """
+            {
+              "source": "nio_cn_around_recall",
+              "fetched_at": "2026-12-10T04:00:00Z",
+              "viewport_zoom_level": 14,
+              "viewport_screen_ratio": 1.4586666666666666,
+              "coverage": "upstream_viewport_results_not_a_radius_complete_list",
+              "stations": [
+                {
+                  "station_id": "PS-NIO-harbin-1",
+                  "name": "哈尔滨宜家 蔚来换电站",
+                  "latitude": 45.7,
+                  "longitude": 126.6,
+                  "straight_line_distance_km": 3.2
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = BackendJson.decodeFromString<NearbyStationResult>(json)
+        assertEquals(14, parsed.viewportZoomLevel)
+        assertEquals(1.4586666666666666, parsed.viewportScreenRatio, 1e-9)
+        assertEquals(1, parsed.stations.size)
+        assertEquals("PS-NIO-harbin-1", parsed.stations.first().stationId)
+        assertEquals(3.2, parsed.stations.first().straightLineDistanceKm, 1e-6)
     }
 }

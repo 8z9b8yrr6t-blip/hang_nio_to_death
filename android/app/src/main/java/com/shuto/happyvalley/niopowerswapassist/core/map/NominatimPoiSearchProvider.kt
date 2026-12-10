@@ -1,5 +1,6 @@
 package com.shuto.happyvalley.niopowerswapassist.core.map
 
+import com.shuto.happyvalley.niopowerswapassist.core.domain.CoordTransform
 import com.shuto.happyvalley.niopowerswapassist.core.domain.LatLon
 import com.shuto.happyvalley.niopowerswapassist.core.network.BackendApiClient
 import com.shuto.happyvalley.niopowerswapassist.core.network.BackendJson
@@ -27,7 +28,7 @@ private data class NominatimPlaceDto(
     val lon: String = ""
 )
 
-/** Zero-key OSM Nominatim POI search provider emitting WGS-84 coordinates. */
+/** Zero-key OSM Nominatim POI search provider, converting returned WGS-84 coordinates into GCJ-02 for CN vehicle compatibility. */
 class NominatimPoiSearchProvider(
     private val client: OkHttpClient = BackendApiClient.defaultReadClient()
 ) {
@@ -56,14 +57,15 @@ class NominatimPoiSearchProvider(
             items.mapNotNull { item ->
                 val lat = item.lat.toDoubleOrNull() ?: return@mapNotNull null
                 val lon = item.lon.toDoubleOrNull() ?: return@mapNotNull null
-                val coord = LatLon(lat, lon).takeIf { it.isValid } ?: return@mapNotNull null
+                val wgsCoord = LatLon(lat, lon).takeIf { it.isValid } ?: return@mapNotNull null
+                val gcjCoord = CoordTransform.wgs84ToGcj02(wgsCoord.latitude, wgsCoord.longitude)
                 val title = item.name?.takeIf { it.isNotBlank() }
                     ?: item.displayName.substringBefore(",").trim().ifBlank { trimmed }
                 PoiSearchResult(
                     id = "nom-${item.placeId}",
                     name = title,
                     address = item.displayName,
-                    position = coord
+                    position = gcjCoord
                 )
             }
         }

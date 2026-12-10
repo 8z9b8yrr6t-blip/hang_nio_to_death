@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.LocationOn
@@ -52,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -81,6 +84,12 @@ fun StationScreen(
     LaunchedEffect(state.isConfigured) {
         if (state.isConfigured) {
             viewModel.ensureLoaded()
+        }
+    }
+
+    LaunchedEffect(showPickerSheet) {
+        if (showPickerSheet) {
+            viewModel.onPickerOpened()
         }
     }
 
@@ -145,7 +154,7 @@ fun StationScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (!state.isConfigured) {
-                item {
+                item(key = "not_configured") {
                     NioCard {
                         NioSectionHeader(title = "尚未配置后端", subtitle = "完成后端与账号绑定后可实时查看附近换电站")
                         Spacer(Modifier.height(10.dp))
@@ -158,7 +167,7 @@ fun StationScreen(
             }
 
             if (!state.errorMessage.isNullOrBlank()) {
-                item {
+                item(key = "error") {
                     NioCard(backgroundColor = tokens.red.copy(alpha = 0.12f)) {
                         Text(state.errorMessage.orEmpty(), color = tokens.red, style = MaterialTheme.typography.bodyMedium)
                     }
@@ -166,7 +175,7 @@ fun StationScreen(
             }
 
             // Station selector bar
-            item {
+            item(key = "selector_bar") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -192,9 +201,34 @@ fun StationScreen(
                 }
             }
 
+            val quickStations = remember(state.nearbyStations, state.savedStations) {
+                buildList {
+                    state.nearbyStations.forEach { add(it.stationId to (it.name ?: it.stationId)) }
+                    state.savedStations.forEach { add(it.stationId to it.stationName) }
+                }.distinctBy { it.first }.take(10)
+            }
+            if (state.nearbyStations.isNotEmpty() || state.savedStations.size > 1) {
+                item(key = "quick_station_chips") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        quickStations.forEach { (stationId, label) ->
+                            FilterChip(
+                                selected = state.station?.stationId == stationId,
+                                onClick = { viewModel.selectStation(stationId) },
+                                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            )
+                        }
+                    }
+                }
+            }
+
             val station = state.station
             if (station == null) {
-                item {
+                item(key = "empty_station") {
                     NioCard {
                         NioSectionHeader(title = "暂无换电站快照", subtitle = "点击右上或下拉刷新读取最近换电站")
                         Spacer(Modifier.height(10.dp))
@@ -207,9 +241,10 @@ fun StationScreen(
             }
 
             // Station Summary Card
-            item {
+            item(key = "station_header") {
                 StationHeaderCard(
                     station = station,
+                    isLockedStation = state.isUsingSelectedStation,
                     readyCount = state.readyCount,
                     chargingCount = state.chargingCount,
                     occupiedCount = state.occupiedCount,
@@ -222,7 +257,7 @@ fun StationScreen(
             }
 
             // Capacity Filter Chips (60/85 kWh ONVO + NIO 70/75/100/102/150 kWh)
-            item {
+            item(key = "battery_filter") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -241,7 +276,7 @@ fun StationScreen(
 
             // Battery Slot Groups
             if (state.groupedBatteries.isEmpty()) {
-                item {
+                item(key = "empty_batteries") {
                     NioCard {
                         Text(
                             text = "当前筛选规格（${state.preferredBatteryType}）下暂无电池槽位数据，可切换为「全部」查看站内所有电池。",
@@ -276,7 +311,7 @@ fun StationScreen(
 
             // Fee Schedule Card
             if (station.currentFees.isNotEmpty() || station.feePeriods.isNotEmpty()) {
-                item {
+                item(key = "fee_card") {
                     StationFeeCard(station = station)
                 }
             }
@@ -288,6 +323,7 @@ fun StationScreen(
 @Composable
 private fun StationHeaderCard(
     station: StationSnapshotUi,
+    isLockedStation: Boolean,
     readyCount: Int,
     chargingCount: Int,
     occupiedCount: Int,
@@ -311,6 +347,7 @@ private fun StationHeaderCard(
                     color = tokens.textPrimary
                 )
                 val subtitle = buildList {
+                    add(if (isLockedStation) "已锁定本站" else "自动最近站")
                     station.distanceKm?.let { add(String.format(Locale.US, "距车 %.1f km", it)) }
                     add("ID ${station.stationId}")
                 }.joinToString(" · ")
@@ -563,13 +600,33 @@ private fun StationPickerSheetContent(
                 }
             }
         }
-        item {
+        if (!state.pickerErrorMessage.isNullOrBlank()) {
+            item(key = "picker-error") {
+                NioCard(backgroundColor = tokens.red.copy(alpha = 0.12f)) {
+                    Text(
+                        text = state.pickerErrorMessage.orEmpty(),
+                        color = tokens.red,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onLoadNearby,
+                        enabled = !state.isLoadingNearby
+                    ) {
+                        Text(if (state.isLoadingNearby) "检索中…" else "重试周边站")
+                    }
+                }
+            }
+        }
+        item(key = "picker-search") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = state.searchQuery,
                     onValueChange = onQueryChange,
                     label = { Text("输入站名关键字（全国搜索）") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
                     modifier = Modifier.weight(1f)
                 )
                 Button(onClick = onSearchSubmit, enabled = !state.isSearching) {
@@ -578,17 +635,34 @@ private fun StationPickerSheetContent(
             }
         }
         if (state.searchResults.isNotEmpty()) {
-            item {
+            item(key = "search-header") {
                 Text("搜索结果", style = MaterialTheme.typography.titleSmall, color = tokens.blue)
+            }
+            if (state.searchSource == "local") {
+                item(key = "search-local-hint") {
+                    Text(
+                        text = "后端优先返回已缓存站点；可查看下方「车辆周边站点」或输入更具体站名（商圈/路名）触发云端搜索",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.textSecondary
+                    )
+                }
             }
             items(state.searchResults, key = { "search-${it.stationId}" }) { item ->
                 StationPickRow(item.name, item.address ?: item.stationId) {
                     onPickStation(item.stationId)
                 }
             }
+        } else if (state.hasSearched && !state.isSearching) {
+            item(key = "search-empty") {
+                Text(
+                    text = "未搜到匹配换电站，可尝试输入商圈或路名关键字",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.textSecondary
+                )
+            }
         }
         if (state.nearbyStations.isNotEmpty()) {
-            item {
+            item(key = "nearby-header") {
                 Text("车辆周边站点", style = MaterialTheme.typography.titleSmall, color = tokens.blue)
             }
             items(state.nearbyStations, key = { "nearby-${it.stationId}" }) { item ->
@@ -596,6 +670,14 @@ private fun StationPickerSheetContent(
                     title = item.name ?: item.stationId,
                     subtitle = String.format(Locale.US, "约 %.1f km", item.straightLineDistanceKm)
                 ) { onPickStation(item.stationId) }
+            }
+        } else if (state.hasLoadedNearby && !state.isLoadingNearby && state.pickerErrorMessage == null) {
+            item(key = "nearby-empty") {
+                Text(
+                    text = "当前车辆视野内暂无返回周边换电站，可点击上方「车旁周边站」重试或使用名称搜索",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.textSecondary
+                )
             }
         }
         if (state.savedStations.isNotEmpty()) {
