@@ -818,12 +818,17 @@ mod tests {
         assert_eq!(nio.response_aes_key, NIO_RESPONSE_AES_KEY);
         assert_eq!(nio.response_aes_iv, NIO_RESPONSE_AES_IV);
 
-        let onvo = BrandProfile::from_lookup(&lookup_from(&[("NIO_BRAND", "onvo")])).unwrap();
+        let onvo = BrandProfile::from_lookup(&lookup_from(&[
+            ("NIO_BRAND", "onvo"),
+            ("NIO_SIGNING_SALT", "onvo-salt"),
+        ]))
+        .unwrap();
         assert_eq!(onvo.response_aes_key, ONVO_RESPONSE_AES_KEY);
         assert_eq!(onvo.response_aes_iv, ONVO_RESPONSE_AES_IV);
 
         let overridden = BrandProfile::from_lookup(&lookup_from(&[
             ("NIO_BRAND", "onvo"),
+            ("NIO_SIGNING_SALT", "onvo-salt"),
             ("NIO_RESPONSE_AES_KEY", "0123456789abcdef"),
             ("NIO_RESPONSE_AES_IV", "fedcba9876543210"),
         ]))
