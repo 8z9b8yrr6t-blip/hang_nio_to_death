@@ -65,6 +65,10 @@ impl NioVehicleClient {
         self.config.update_bearer_token(token);
     }
 
+    pub fn bearer_token(&self) -> crate::config::SharedBearerToken {
+        self.config.bearer_token.clone()
+    }
+
     #[cfg(test)]
     pub fn current_bearer_token(&self) -> String {
         self.config.current_bearer_token()

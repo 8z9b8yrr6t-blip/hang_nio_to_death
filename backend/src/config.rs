@@ -59,6 +59,12 @@ impl From<&str> for SharedBearerToken {
     }
 }
 
+impl std::fmt::Debug for SharedBearerToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SharedBearerToken(<redacted>)")
+    }
+}
+
 #[derive(Clone)]
 pub struct Config {
     pub bind_addr: SocketAddr,
@@ -168,6 +174,7 @@ pub struct ServiceOrderConfig {
 pub struct StationTemplateConfig {
     pub url_template: String,
     pub headers: HashMap<String, String>,
+    pub bearer_token: Option<SharedBearerToken>,
     pub brand: BrandProfile,
 }
 
@@ -421,7 +428,12 @@ impl Config {
             non_empty("SERVICE_ORDER_HEADERS_JSON").or_else(|| non_empty("NIO_CHANGE_API_HEADERS"));
         let service_order_cookie =
             non_empty("SERVICE_ORDER_COOKIE").or_else(|| non_empty("NIO_CHANGE_COOKIE"));
-        let station_template = station_template_from_env(vehicle.as_ref(), &brand, &non_empty)?;
+        let station_template = station_template_from_env(
+            vehicle.as_ref(),
+            vehicle_login_seed.as_ref(),
+            &brand,
+            &non_empty,
+        )?;
         let service_orders = match service_order_url {
             Some(url) => {
                 if !url.starts_with("https://") {
@@ -591,6 +603,7 @@ fn apns_from_env(
 
 fn station_template_from_env(
     vehicle: Option<&VehicleConfig>,
+    vehicle_login_seed: Option<&VehicleLoginSeed>,
     brand: &BrandProfile,
     non_empty: &impl Fn(&str) -> Option<String>,
 ) -> Result<Option<StationTemplateConfig>, ConfigError> {
@@ -619,6 +632,14 @@ fn station_template_from_env(
             .replace("{app_version}", &vehicle.app_version)
             .replace("{region}", &vehicle.region)
             .replace("{language}", &vehicle.language);
+    } else if let Some(seed) = vehicle_login_seed {
+        url_template = url_template
+            .replace("{vehicle_id}", &seed.vehicle_id)
+            .replace("{device_id}", &seed.device_id)
+            .replace("{app_id}", &seed.app_id)
+            .replace("{app_version}", &seed.app_version)
+            .replace("{region}", &seed.region)
+            .replace("{language}", &seed.language);
     }
     if url_template.contains("{vehicle_id}")
         || url_template.contains("{device_id}")
@@ -633,7 +654,7 @@ fn station_template_from_env(
         });
     }
 
-    let mut headers = match raw_headers {
+    let headers = match raw_headers {
         Some(raw_headers) => serde_json::from_str::<HashMap<String, String>>(&raw_headers)
             .map_err(|error| ConfigError::Invalid {
                 name: "STATION_TEMPLATE_HEADERS_JSON",
@@ -641,21 +662,20 @@ fn station_template_from_env(
             })?,
         None => HashMap::new(),
     };
-    if !headers
+    let has_explicit_auth = headers
         .keys()
-        .any(|name| name.eq_ignore_ascii_case("authorization"))
-        && let Some(token) = non_empty("NIO_BEARER_TOKEN")
-    {
-        let token = token
-            .strip_prefix("Bearer ")
-            .or_else(|| token.strip_prefix("bearer "))
-            .unwrap_or(&token)
-            .trim();
-        headers.insert("Authorization".to_owned(), format!("Bearer {token}"));
-    }
+        .any(|name| name.eq_ignore_ascii_case("authorization"));
+    let bearer_token = if has_explicit_auth {
+        None
+    } else if let Some(vehicle) = vehicle {
+        Some(vehicle.bearer_token.clone())
+    } else {
+        non_empty("NIO_BEARER_TOKEN").map(SharedBearerToken::new)
+    };
     Ok(Some(StationTemplateConfig {
         url_template,
         headers,
+        bearer_token,
         brand: brand.clone(),
     }))
 }
@@ -854,5 +874,57 @@ mod tests {
         assert_eq!(vehicle.app_id, "20001");
         assert_eq!(vehicle.app_version, "2.10.0");
         assert_eq!(vehicle.brand.signing_salt, "onvo-salt");
+    }
+
+    #[test]
+    fn station_template_resolves_placeholders_from_login_seed_and_shares_vehicle_token() {
+        let device_id = "0123456789abcdef0123456789abcdef";
+        let template_url = "https://app-alps.nio.com/alps/app/bff/map/resources/v1/swap/{station_id}?region={region}&vehicle_id={vehicle_id}&device_id={device_id}&lang={language}&app_ver={app_version}&app_id={app_id}";
+
+        let mut cold = HashMap::new();
+        cold.insert("NIO_BRAND".to_owned(), "onvo".to_owned());
+        cold.insert("NIO_APP_ID".to_owned(), "20001".to_owned());
+        cold.insert("NIO_SIGNING_SALT".to_owned(), "onvo-salt".to_owned());
+        cold.insert("NIO_VEHICLE_ID".to_owned(), "veh-l90".to_owned());
+        cold.insert("NIO_DEVICE_ID".to_owned(), device_id.to_owned());
+        cold.insert("STATION_URL_TEMPLATE".to_owned(), template_url.to_owned());
+        let cold_config = Config::from_overrides(&cold, false).unwrap();
+        let cold_template = cold_config.station_template.unwrap();
+        assert!(cold_template.url_template.contains("vehicle_id=veh-l90"));
+        assert!(cold_template.url_template.contains(device_id));
+        assert!(cold_template.bearer_token.is_none());
+
+        let mut warm = cold.clone();
+        warm.insert("NIO_BEARER_TOKEN".to_owned(), "Bearer init-tok".to_owned());
+        let warm_config = Config::from_overrides(&warm, false).unwrap();
+        let warm_template = warm_config.station_template.unwrap();
+        let warm_vehicle = warm_config.vehicle.unwrap();
+        assert_eq!(
+            warm_template.bearer_token.as_ref().unwrap().current(),
+            "init-tok"
+        );
+        warm_vehicle.update_bearer_token("rotated-tok");
+        assert_eq!(
+            warm_template.bearer_token.as_ref().unwrap().current(),
+            "rotated-tok"
+        );
+
+        let mut explicit = warm;
+        explicit.insert(
+            "STATION_TEMPLATE_HEADERS_JSON".to_owned(),
+            r#"{"Authorization":"Bearer explicit"}"#.to_owned(),
+        );
+        let explicit_template = Config::from_overrides(&explicit, false)
+            .unwrap()
+            .station_template
+            .unwrap();
+        assert!(explicit_template.bearer_token.is_none());
+        assert_eq!(
+            explicit_template
+                .headers
+                .get("Authorization")
+                .map(String::as_str),
+            Some("Bearer explicit")
+        );
     }
 }

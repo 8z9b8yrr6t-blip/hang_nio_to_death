@@ -15,7 +15,7 @@ use url::Url;
 
 use crate::{
     brand::BrandProfile,
-    config::StationConfig,
+    config::{SharedBearerToken, StationConfig},
     models::{
         BatteryObservation, StationBatteryReadiness, StationFeeItem, StationFeePeriod,
         StationLiveQueue, StationQueueStatus, StationSnapshot, StationStatusTag,
@@ -28,6 +28,7 @@ type Aes128CbcDec = cbc::Decryptor<Aes128>;
 pub struct NioStationProvider {
     client: Client,
     config: StationConfig,
+    bearer_token: Option<SharedBearerToken>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -111,7 +112,16 @@ impl NioStationProvider {
             .timeout(std::time::Duration::from_secs(20))
             .user_agent("nio-swap-history-backend/0.1")
             .build()?;
-        Ok(Self { client, config })
+        Ok(Self {
+            client,
+            config,
+            bearer_token: None,
+        })
+    }
+
+    pub fn with_bearer_token(mut self, bearer_token: SharedBearerToken) -> Self {
+        self.bearer_token = Some(bearer_token);
+        self
     }
 
     pub fn station_key(&self) -> &str {
@@ -126,6 +136,16 @@ impl NioStationProvider {
     /// credential template. No response is cached; each fetch still signs a
     /// fresh request and obtains current inventory and fees.
     pub fn retarget(&self, key: String, name: String, url: String) -> Self {
+        self.retarget_with_token(key, name, url, None)
+    }
+
+    pub fn retarget_with_token(
+        &self,
+        key: String,
+        name: String,
+        url: String,
+        bearer_token: Option<SharedBearerToken>,
+    ) -> Self {
         Self {
             client: self.client.clone(),
             config: StationConfig {
@@ -135,6 +155,7 @@ impl NioStationProvider {
                 headers: self.config.headers.clone(),
                 brand: self.config.brand.clone(),
             },
+            bearer_token: bearer_token.or_else(|| self.bearer_token.clone()),
         }
     }
 
@@ -180,14 +201,49 @@ impl NioStationProvider {
         Ok(parse_queue_status(&payload, target_battery_cap_level))
     }
 
+    fn effective_request_parts(
+        &self,
+        timestamp: i64,
+    ) -> Result<(Url, Option<String>), ProviderError> {
+        let live_token = self
+            .bearer_token
+            .as_ref()
+            .map(SharedBearerToken::current)
+            .filter(|token| !token.is_empty());
+        if let Some(token) = live_token {
+            let mut effective_headers: HashMap<String, String> = self
+                .config
+                .headers
+                .iter()
+                .filter(|(name, _)| !name.eq_ignore_ascii_case("authorization"))
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect();
+            effective_headers.insert("Authorization".to_owned(), format!("Bearer {token}"));
+            let url = signed_url_if_supported_for_brand(
+                &self.config.url,
+                &effective_headers,
+                timestamp,
+                &self.config.brand,
+            )?;
+            Ok((url, Some(token)))
+        } else {
+            let url = signed_url_if_supported_for_brand(
+                &self.config.url,
+                &self.config.headers,
+                timestamp,
+                &self.config.brand,
+            )?;
+            Ok((url, None))
+        }
+    }
+
     async fn fetch_payload(&self) -> Result<Value, ProviderError> {
-        let url = signed_url_if_supported_for_brand(
-            &self.config.url,
-            &self.config.headers,
-            Utc::now().timestamp(),
-            &self.config.brand,
-        )?;
-        let response = self.client.get(url).send().await?;
+        let (url, live_token) = self.effective_request_parts(Utc::now().timestamp())?;
+        let mut request = self.client.get(url);
+        if let Some(token) = live_token.as_deref() {
+            request = request.bearer_auth(token);
+        }
+        let response = request.send().await?;
         let status = response.status();
         if !status.is_success() {
             return Err(ProviderError::HttpStatus(status));
@@ -804,6 +860,79 @@ mod tests {
         )
         .unwrap();
         assert!(decoded["battery"]["battery_list"].is_array());
+    }
+
+    #[test]
+    fn decrypts_onvo_protocol_envelope_by_default() {
+        let plaintext = br#"{"name":"onvo-station","battery":{"battery_list":[]}}"#;
+        let ciphertext = Aes128CbcEnc::new(
+            (&crate::brand::ONVO_RESPONSE_AES_KEY).into(),
+            (&crate::brand::ONVO_RESPONSE_AES_IV).into(),
+        )
+        .encrypt_padded_vec_mut::<Pkcs7>(plaintext);
+        let encoded = TEST_BASE64.encode(ciphertext);
+        let onvo = BrandProfile::onvo_base("onvo-salt");
+        let decoded = decode_envelope(
+            EncryptedEnvelope {
+                data: Value::String(encoded),
+                encrypt_type: Some(1),
+            },
+            &onvo,
+        )
+        .unwrap();
+        assert_eq!(decoded["name"], "onvo-station");
+    }
+
+    #[test]
+    fn retarget_with_shared_bearer_token_tracks_live_token_rotation() {
+        let base = NioStationProvider::new(StationConfig {
+            key: "template".to_owned(),
+            name: "Template".to_owned(),
+            url: "https://app-alps.nio.com/alps/app/bff/map/resources/v1/swap/{station_id}?a=1"
+                .to_owned(),
+            headers: HashMap::new(),
+            brand: BrandProfile::onvo_base("onvo-salt"),
+        })
+        .unwrap();
+        let shared = SharedBearerToken::new("tok-1");
+        let provider = base.retarget_with_token(
+            "PS-NIO-test".to_owned(),
+            "Test".to_owned(),
+            "https://app-alps.nio.com/alps/app/bff/map/resources/v1/swap/PS-NIO-test?a=1"
+                .to_owned(),
+            Some(shared.clone()),
+        );
+
+        let (url_1, token_1) = provider.effective_request_parts(1_700_000_000).unwrap();
+        assert_eq!(token_1.as_deref(), Some("tok-1"));
+        let sign_1 = url_1
+            .query_pairs()
+            .find(|(k, _)| k == "sign")
+            .map(|(_, v)| v.into_owned())
+            .unwrap();
+
+        shared.replace("tok-2");
+        let (url_2, token_2) = provider.effective_request_parts(1_700_000_000).unwrap();
+        assert_eq!(token_2.as_deref(), Some("tok-2"));
+        let sign_2 = url_2
+            .query_pairs()
+            .find(|(k, _)| k == "sign")
+            .map(|(_, v)| v.into_owned())
+            .unwrap();
+        assert_ne!(sign_1, sign_2);
+
+        let expected = signed_url_if_supported_for_brand(
+            "https://app-alps.nio.com/alps/app/bff/map/resources/v1/swap/PS-NIO-test?a=1",
+            &HashMap::from([("Authorization".to_owned(), "Bearer tok-2".to_owned())]),
+            1_700_000_000,
+            &BrandProfile::onvo_base("onvo-salt"),
+        )
+        .unwrap()
+        .query_pairs()
+        .find(|(k, _)| k == "sign")
+        .map(|(_, v)| v.into_owned())
+        .unwrap();
+        assert_eq!(sign_2, expected);
     }
 
     #[test]

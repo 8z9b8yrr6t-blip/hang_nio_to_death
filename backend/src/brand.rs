@@ -37,6 +37,10 @@ pub(crate) const ONVO_NEARBY_AROUND_PATH: &str =
     "/alps/app/bff/map/resources/v1/scene/around/recall";
 pub(crate) const ONVO_STATION_SEARCH_PATH: &str = "/alps/app/bff/map/resources/v1/scene/search";
 pub(crate) const ONVO_COUPON_PATH: &str = "/app/api/coupon/v2/coupon/list";
+// Protocol constants used by ONVO (`app-alps.nio.com`) encrypted map/station payloads,
+// not account credentials.
+pub(crate) const ONVO_RESPONSE_AES_KEY: [u8; 16] = *b"dx5$[q2_g89m$]x6";
+pub(crate) const ONVO_RESPONSE_AES_IV: [u8; 16] = *b"pdldqkq0squnOcvb";
 
 const DEFAULT_SMS_PATH: &str = "/n/a/user/encryption/access/verification_code";
 const DEFAULT_LOGIN_PATH: &str = "/n/a/user/encryption/access/app/login";
@@ -182,8 +186,8 @@ impl BrandProfile {
             login_hash_type: SignHashType::Sha256,
             mobile_aes_key: NIO_MOBILE_AES_KEY,
             mobile_aes_iv: NIO_MOBILE_AES_IV,
-            response_aes_key: NIO_RESPONSE_AES_KEY,
-            response_aes_iv: NIO_RESPONSE_AES_IV,
+            response_aes_key: ONVO_RESPONSE_AES_KEY,
+            response_aes_iv: ONVO_RESPONSE_AES_IV,
             user_agent: None,
             login_user_agent: None,
             vehicle_user_agent: None,
@@ -806,5 +810,25 @@ mod tests {
         assert_eq!(specific.login_user_agent("1.0"), "LoginSpecific/2.0");
         assert_eq!(specific.vehicle_user_agent("1.0"), "VehicleSpecific/3.0");
         assert_eq!(specific.app_user_agent("1.0"), "CustomGlobal/1.0");
+    }
+
+    #[test]
+    fn onvo_profile_uses_onvo_response_aes_defaults_while_nio_unchanged() {
+        let nio = BrandProfile::nio();
+        assert_eq!(nio.response_aes_key, NIO_RESPONSE_AES_KEY);
+        assert_eq!(nio.response_aes_iv, NIO_RESPONSE_AES_IV);
+
+        let onvo = BrandProfile::from_lookup(&lookup_from(&[("NIO_BRAND", "onvo")])).unwrap();
+        assert_eq!(onvo.response_aes_key, ONVO_RESPONSE_AES_KEY);
+        assert_eq!(onvo.response_aes_iv, ONVO_RESPONSE_AES_IV);
+
+        let overridden = BrandProfile::from_lookup(&lookup_from(&[
+            ("NIO_BRAND", "onvo"),
+            ("NIO_RESPONSE_AES_KEY", "0123456789abcdef"),
+            ("NIO_RESPONSE_AES_IV", "fedcba9876543210"),
+        ]))
+        .unwrap();
+        assert_eq!(&overridden.response_aes_key, b"0123456789abcdef");
+        assert_eq!(&overridden.response_aes_iv, b"fedcba9876543210");
     }
 }

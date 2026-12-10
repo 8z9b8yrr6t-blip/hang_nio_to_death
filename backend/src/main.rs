@@ -484,7 +484,7 @@ async fn backfill_station_rows(
     template: &StationTemplateConfig,
     stations: Vec<crate::models::SwapStation>,
 ) {
-    let provider = match NioStationProvider::new(StationConfig {
+    let mut provider = match NioStationProvider::new(StationConfig {
         key: "coordinate-backfill".to_owned(),
         name: "Coordinate backfill".to_owned(),
         url: template.url_template.clone(),
@@ -497,6 +497,9 @@ async fn backfill_station_rows(
             return;
         }
     };
+    if let Some(token) = template.bearer_token.clone() {
+        provider = provider.with_bearer_token(token);
+    }
     let total = stations.len();
     let mut updated = 0usize;
     for station in stations {

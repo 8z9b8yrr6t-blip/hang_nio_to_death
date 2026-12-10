@@ -566,14 +566,17 @@ impl ServiceOrderMonitor {
             .station_name
             .clone()
             .unwrap_or_else(|| station_id.to_owned());
-        NioStationProvider::new(StationConfig {
+        let mut provider = NioStationProvider::new(StationConfig {
             key: station_id.to_owned(),
             name,
             url,
             headers: template.headers.clone(),
             brand: template.brand.clone(),
-        })
-        .map(Some)
+        })?;
+        if let Some(token) = template.bearer_token.clone() {
+            provider = provider.with_bearer_token(token);
+        }
+        Ok(Some(provider))
     }
 
     async fn capture_baseline(
